@@ -1,6 +1,7 @@
 services:
   - type: web
     name: catalogguard-ai-backend
+    plan: free
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
@@ -25,7 +26,7 @@ services:
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
       - key: STORAGE_BACKEND
-        value: s3
+        value: local
       - key: S3_BUCKET
         sync: false
       - key: S3_ENDPOINT_URL

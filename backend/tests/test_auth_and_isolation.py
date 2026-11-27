@@ -90,6 +90,8 @@ def test_register_login_and_cross_user_isolation(client: TestClient):
     assert client.get(f"/api/products/{pid_a}", headers=headers_b).status_code == 404
     assert client.put(f"/api/products/{pid_a}", headers=headers_b, json={"name": "Hacked"}).status_code == 404
     assert client.delete(f"/api/products/{pid_a}", headers=headers_b).status_code == 404
+    assert client.get(f"/api/risk/products/{pid_a}", headers=headers_b).status_code == 404
+    assert client.get(f"/api/risk/factors/{pid_a}", headers=headers_b).status_code == 404
 
     list_b = client.get("/api/products", headers=headers_b).json()
     assert [p["id"] for p in list_b] == [pid_b]

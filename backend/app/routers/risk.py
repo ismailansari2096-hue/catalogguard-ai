@@ -118,8 +118,16 @@ def get_product_risk_detail(
 
 
 @router.get("/factors/{product_id}")
-def get_product_risk_factors(product_id: int, db: Session = Depends(get_db)):
-    product = db.query(Product).filter(Product.id == product_id).first()
+def get_product_risk_factors(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id, Product.owner_id == current_user.id)
+        .first()
+    )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
     return compute_product_risk(db, product)["factors"]
