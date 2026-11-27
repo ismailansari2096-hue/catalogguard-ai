@@ -342,10 +342,34 @@ class UserRegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=1, max_length=150)
     password: str = Field(..., min_length=8, max_length=128)
 
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if "@" not in cleaned or "." not in cleaned.split("@", 1)[-1]:
+            raise ValueError("Please provide a valid email address.")
+        return cleaned
+
+    @field_validator("full_name")
+    @classmethod
+    def _validate_full_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Full name cannot be blank.")
+        return cleaned
+
 
 class UserLoginRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=255)
     password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def _strip_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if not cleaned or "@" not in cleaned:
+            raise ValueError("Please provide a valid email address.")
+        return cleaned
 
 
 class GoogleAuthRequest(BaseModel):

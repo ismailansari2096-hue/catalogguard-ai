@@ -78,13 +78,19 @@ async def save_evidence_file(file: UploadFile) -> Tuple[str, str, int]:
     stored_filename = f"{uuid.uuid4().hex}{ext}"
 
     if settings.s3_configured:
-        s3 = _s3_client()
-        s3.put_object(
-            Bucket=settings.s3_bucket.strip(),
-            Key=f"evidence/{stored_filename}",
-            Body=data,
-            ContentType=content_type,
-        )
+        try:
+            s3 = _s3_client()
+            s3.put_object(
+                Bucket=settings.s3_bucket.strip(),
+                Key=f"evidence/{stored_filename}",
+                Body=data,
+                ContentType=content_type,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to store evidence in object storage.",
+            ) from exc
     else:
         evidence_dir = settings.upload_path / "evidence"
         evidence_dir.mkdir(parents=True, exist_ok=True)

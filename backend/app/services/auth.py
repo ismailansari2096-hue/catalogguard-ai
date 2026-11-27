@@ -86,7 +86,16 @@ def get_current_user(
             detail="Invalid token payload.",
         )
 
-    user = db.query(User).filter(User.id == int(sub), User.is_active.is_(True)).first()
+    try:
+        user_id = int(sub)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token payload.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

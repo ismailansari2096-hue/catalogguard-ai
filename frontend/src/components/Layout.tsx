@@ -64,7 +64,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
         ))}
       </nav>
 
-      <div className="px-4 py-3 border-t border-slate-200 space-y-2">
+      <div className="px-4 py-3 border-t border-slate-200 space-y-2.5">
         {user && (
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -82,6 +82,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
             </button>
           </div>
         )}
+        <div className="text-[11px] text-slate-400">CatalogGuard AI 2.0 · BEYOND LIMMITS</div>
       </div>
     </div>
   );

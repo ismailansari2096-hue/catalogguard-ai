@@ -266,3 +266,28 @@ def test_google_auth_verification_registration_linking_and_security(client: Test
         ):
             conflict = client.post("/api/auth/google", json={"credential": "hijack.attempt.token"})
             assert conflict.status_code == 409
+
+
+def test_malformed_jwt_sub_and_blank_registration_rejected(client: TestClient):
+    import jwt as pyjwt
+    from app.config import settings as app_settings
+
+    bad_token = pyjwt.encode(
+        {"sub": "not-an-integer", "email": "x@example.com"},
+        app_settings.effective_jwt_secret,
+        algorithm=app_settings.jwt_algorithm,
+    )
+    res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {bad_token}"})
+    assert res.status_code == 401
+
+    blank_name = client.post(
+        "/api/auth/register",
+        json={"email": "valid@example.com", "full_name": "   ", "password": "Password123!"},
+    )
+    assert blank_name.status_code == 422
+
+    bad_email = client.post(
+        "/api/auth/register",
+        json={"email": "     ", "full_name": "Valid User", "password": "Password123!"},
+    )
+    assert bad_email.status_code == 422

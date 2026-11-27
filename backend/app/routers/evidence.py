@@ -95,10 +95,11 @@ def get_evidence_file(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence not found.")
 
     data = read_evidence_bytes(evidence.stored_filename)
+    safe_dl = (evidence.original_filename or "evidence").replace('"', "").replace("\r", "").replace("\n", "")
     return Response(
         content=data,
         media_type=evidence.mime_type,
-        headers={"Content-Disposition": f'inline; filename="{evidence.original_filename}"'},
+        headers={"Content-Disposition": f'inline; filename="{safe_dl}"'},
     )
 
 

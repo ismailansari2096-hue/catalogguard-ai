@@ -141,8 +141,9 @@ def export_audit_csv(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
 
     exported_bytes, export_filename = export_corrected_csv(db, audit)
+    safe_dl = (export_filename or "corrected.csv").replace('"', "").replace("\r", "").replace("\n", "")
     return StreamingResponse(
         io.BytesIO(exported_bytes),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{export_filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{safe_dl}"'},
     )
