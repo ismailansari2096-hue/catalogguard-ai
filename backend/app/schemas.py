@@ -1,0 +1,225 @@
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+# --- Product Schemas ---
+class ProductBase(BaseModel):
+    sku: str = Field(..., min_length=1, max_length=100)
+    name: str = Field(..., min_length=1, max_length=255)
+    category: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(default="")
+    brand: Optional[str] = Field(default=None, max_length=120)
+    color: Optional[str] = Field(default=None, max_length=80)
+    material: Optional[str] = Field(default=None, max_length=120)
+    dimensions: Optional[str] = Field(default=None, max_length=120)
+    weight: Optional[str] = Field(default=None, max_length=80)
+    extra_attributes: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("sku", "name", "category")
+    @classmethod
+    def _reject_blank_required(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Field cannot be blank or whitespace-only.")
+        return stripped
+
+
+class ProductCreate(ProductBase):
+    pass
+
+
+class ProductUpdate(BaseModel):
+    sku: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    category: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    description: Optional[str] = None
+    brand: Optional[str] = Field(default=None, max_length=120)
+    color: Optional[str] = Field(default=None, max_length=80)
+    material: Optional[str] = Field(default=None, max_length=120)
+    dimensions: Optional[str] = Field(default=None, max_length=120)
+    weight: Optional[str] = Field(default=None, max_length=80)
+    extra_attributes: Optional[Dict[str, Any]] = None
+
+
+class ProductAttributeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    product_id: int
+    attribute_name: str
+    value: str
+    source: str
+    confidence: Optional[float] = None
+    evidence_id: Optional[int] = None
+    is_confirmed: bool
+    confirmed_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class EvidenceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    product_id: int
+    evidence_type: str
+    original_filename: str
+    stored_filename: str
+    mime_type: str
+    file_size_bytes: int
+    notes: str
+    ai_extraction_status: str
+    ai_extracted_json: Optional[Dict[str, Any]] = None
+    ai_error: Optional[str] = None
+    created_at: datetime
+
+
+class ProductOut(ProductBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    master_confirmed: bool
+    master_confirmed_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+    evidence_count: int = 0
+    confirmed_attributes_count: int = 0
+
+
+class ProductDetailOut(ProductOut):
+    evidence_items: List[EvidenceOut] = Field(default_factory=list)
+    attributes: List[ProductAttributeOut] = Field(default_factory=list)
+
+
+class AttributeConfirmItem(BaseModel):
+    attribute_name: str = Field(..., min_length=1, max_length=100)
+    value: str = Field(..., min_length=1)
+    evidence_id: Optional[int] = None
+    source: str = Field(default="seller_confirmed")
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    is_confirmed: bool = True
+
+
+class ProductMasterConfirmRequest(BaseModel):
+    attributes: List[AttributeConfirmItem] = Field(default_factory=list)
+    confirm_master: bool = True
+
+
+# --- AI Extraction Schemas (strictly validated) ---
+class ExtractedAttribute(BaseModel):
+    attribute_name: str
+    value: str
+    confidence: float = Field(default=0.7, ge=0.0, le=1.0)
+    evidence_excerpt: str = Field(default="")
+
+
+class AIExtractionResult(BaseModel):
+    summary: str = ""
+    extracted_attributes: List[ExtractedAttribute] = Field(default_factory=list)
+    detected_claims: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+
+class AIExtractionResponse(BaseModel):
+    evidence_id: int
+    status: str
+    provider: str
+    model: str
+    result: Optional[AIExtractionResult] = None
+    error: Optional[str] = None
+
+
+# --- Audit & Approval Schemas ---
+class AuditIssueOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    audit_id: int
+    product_id: Optional[int] = None
+    row_index: int
+    sku: str
+    marketplace_name: str
+    attribute_name: str
+    marketplace_value: Optional[str] = None
+    master_value: Optional[str] = None
+    supporting_evidence: Optional[str] = None
+    issue_type: str
+    severity: str
+    recommended_correction: Optional[str] = None
+    explanation: str
+    confidence: Optional[float] = None
+    review_status: str
+    previous_value: Optional[str] = None
+    reviewed_at: Optional[datetime] = None
+    reviewer_note: Optional[str] = None
+    created_at: datetime
+
+
+class ListingAuditOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    marketplace_template: str
+    original_filename: str
+    total_rows: int
+    matched_products: int
+    issues_found: int
+    missing_fields_count: int
+    conflicts_count: int
+    equivalent_terms_count: int
+    unsupported_claims_count: int
+    status: str
+    created_at: datetime
+
+
+class ListingAuditDetailOut(ListingAuditOut):
+    issues: List[AuditIssueOut] = Field(default_factory=list)
+
+
+class IssueReviewRequest(BaseModel):
+    reviewer_note: Optional[str] = Field(default=None, max_length=500)
+    custom_correction: Optional[str] = Field(default=None, max_length=1000)
+
+
+class ApprovalHistoryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    issue_id: int
+    audit_id: int
+    action: str
+    previous_value: Optional[str] = None
+    new_value: Optional[str] = None
+    reviewer_note: Optional[str] = None
+    created_at: datetime
+
+
+# --- Dashboard Schemas ---
+class ActivityLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    entity_type: str
+    entity_id: Optional[int] = None
+    action: str
+    summary: str
+    created_at: datetime
+
+
+class DashboardStatsOut(BaseModel):
+    total_products: int
+    confirmed_products: int
+    total_evidence: int
+    total_audited_listings: int
+    total_audits: int
+    issues_detected: int
+    pending_issues: int
+    approved_issues: int
+    rejected_issues: int
+    missing_attributes: int
+    exact_conflicts: int
+    equivalent_terms: int
+    unsupported_claims: int
+    gemini_configured: bool
+    recent_activity: List[ActivityLogOut] = Field(default_factory=list)
