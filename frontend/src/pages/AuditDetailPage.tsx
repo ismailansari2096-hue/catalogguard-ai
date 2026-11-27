@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, Download, History, X } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Bot, Check, Download, History, X } from 'lucide-react';
 import { api } from '../api/client';
 import { StatusBadge } from '../components/StatusBadge';
 import type { ApprovalHistoryItem, AuditIssue, ListingAuditDetail } from '../types';
 
 export const AuditDetailPage: React.FC = () => {
   const { auditId } = useParams<{ auditId: string }>();
+  const navigate = useNavigate();
   const id = Number(auditId);
 
   const [audit, setAudit] = useState<ListingAuditDetail | null>(null);
@@ -148,13 +149,33 @@ export const AuditDetailPage: React.FC = () => {
           </p>
         </div>
 
-        <a
-          href={api.exportAuditUrl(audit.id)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-brand-600 text-sm font-medium text-white hover:bg-brand-700 self-start"
-        >
-          <Download className="w-4 h-4" />
-          Export Corrected CSV
-        </a>
+        <div className="flex items-center gap-2.5 self-start">
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const run = await api.startAgentRun({
+                  workflow_type: 'catalog_audit',
+                  audit_id: audit.id,
+                });
+                navigate(`/agents?run=${run.id}`);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Failed to start intelligent audit.');
+              }
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-brand-200 bg-brand-50 text-sm font-medium text-brand-700 hover:bg-brand-100"
+          >
+            <Bot className="w-4 h-4" />
+            Run Intelligent Audit
+          </button>
+          <a
+            href={api.exportAuditUrl(audit.id)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-brand-600 text-sm font-medium text-white hover:bg-brand-700"
+          >
+            <Download className="w-4 h-4" />
+            Export Corrected CSV
+          </a>
+        </div>
       </div>
 
       {/* Summary Strip */}

@@ -1,28 +1,40 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import ActivityLog, Evidence, Product, ProductAttribute
+from app.models import ActivityLog, Evidence, Product, ProductAttribute, User
 from app.schemas import AIExtractionResponse
+from app.services.auth import get_current_user
 from app.services.gemini_service import extract_evidence_attributes
-from app.services.storage import get_evidence_file_path
+from app.services.rate_limit import enforce_rate_limit
+from app.services.storage import read_evidence_bytes
 
 router = APIRouter(prefix="/api", tags=["ai"])
 
 
 @router.post("/evidence/{evidence_id}/extract", response_model=AIExtractionResponse)
-def run_ai_extraction(evidence_id: int, db: Session = Depends(get_db)):
+def run_ai_extraction(
+    evidence_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    enforce_rate_limit(f"ai_extract:{current_user.id}", max_calls=20, window_seconds=60)
     evidence = db.query(Evidence).filter(Evidence.id == evidence_id).first()
     if not evidence:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence not found.")
 
-    product = db.query(Product).filter(Product.id == evidence.product_id).first()
+    product = (
+        db.query(Product)
+        .filter(Product.id == evidence.product_id, Product.owner_id == current_user.id)
+        .first()
+    )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent product not found.")
 
-    file_path = get_evidence_file_path(evidence.stored_filename)
+    file_bytes = read_evidence_bytes(evidence.stored_filename)
     extraction = extract_evidence_attributes(
         evidence_id=evidence.id,
-        file_path=file_path,
+        file_bytes=file_bytes,
+        original_filename=evidence.original_filename,
         mime_type=evidence.mime_type,
         evidence_type=evidence.evidence_type,
         product_name=product.name,
@@ -69,6 +81,7 @@ def run_ai_extraction(evidence_id: int, db: Session = Depends(get_db)):
 
     db.add(
         ActivityLog(
+            owner_id=current_user.id,
             entity_type="ai_extraction",
             entity_id=evidence.id,
             action=f"ai_extraction_{extraction.status}",

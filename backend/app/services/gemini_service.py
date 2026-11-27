@@ -41,10 +41,12 @@ def _sanitize_error_message(exc: Exception, api_key: str) -> str:
 
 def extract_evidence_attributes(
     evidence_id: int,
-    file_path: Path,
-    mime_type: str,
-    evidence_type: str,
-    product_name: str,
+    file_path: Optional[Path] = None,
+    mime_type: str = "image/png",
+    evidence_type: str = "product_image",
+    product_name: str = "",
+    file_bytes: Optional[bytes] = None,
+    original_filename: str = "",
 ) -> AIExtractionResponse:
     if not settings.gemini_configured:
         return AIExtractionResponse(
@@ -70,21 +72,24 @@ def extract_evidence_attributes(
         )
 
         contents: list = [context_note]
-        ext = file_path.suffix.lower()
+        ext = (
+            file_path.suffix.lower()
+            if file_path is not None
+            else Path(original_filename or "file.png").suffix.lower()
+        )
+        raw_bytes = file_bytes if file_bytes is not None else (file_path.read_bytes() if file_path else b"")
 
         if ext in {".jpg", ".jpeg", ".png", ".webp"}:
-            img_bytes = file_path.read_bytes()
             img_mime = mime_type if mime_type.startswith("image/") else f"image/{ext.lstrip('.')}"
             if img_mime == "image/jpg":
                 img_mime = "image/jpeg"
-            contents.append(types.Part.from_bytes(data=img_bytes, mime_type=img_mime))
+            contents.append(types.Part.from_bytes(data=raw_bytes, mime_type=img_mime))
         elif ext == ".pdf":
-            pdf_bytes = file_path.read_bytes()
             contents.append(
-                types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
+                types.Part.from_bytes(data=raw_bytes, mime_type="application/pdf")
             )
         elif ext == ".txt":
-            text_content = file_path.read_text(encoding="utf-8", errors="replace")[:15000]
+            text_content = raw_bytes.decode("utf-8", errors="replace")[:15000]
             contents.append(f"Document text:\n{text_content}")
         else:
             return AIExtractionResponse(

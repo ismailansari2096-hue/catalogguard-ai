@@ -21,6 +21,13 @@ from app.schemas import AIExtractionResponse, AIExtractionResult, ExtractedAttri
 @pytest.fixture()
 def client():
     with TestClient(app) as c:
+        res = c.post(
+            "/api/auth/register",
+            json={"email": "e2e@catalogguard.ai", "password": "Password123!", "full_name": "E2E Tester"},
+        )
+        if res.status_code == 409:
+            res = c.post("/api/auth/login", json={"email": "e2e@catalogguard.ai", "password": "Password123!"})
+        c.headers["Authorization"] = f"Bearer {res.json()['access_token']}"
         yield c
 
 
@@ -275,16 +282,16 @@ def test_full_end_to_end_workflow_and_persistence(client: TestClient):
 
     # 10. Simulate backend restart: new TestClient against same SQLite DB verifies persistence
     with TestClient(app) as client2:
-        persisted_prod = client2.get(f"/api/products/{pid}")
+        persisted_prod = client2.get(f"/api/products/{pid}", headers=client.headers)
         assert persisted_prod.status_code == 200
         assert persisted_prod.json()["master_confirmed"] is True
         assert len(persisted_prod.json()["evidence_items"]) == 2
 
-        persisted_audit = client2.get(f"/api/audits/{audit_id}")
+        persisted_audit = client2.get(f"/api/audits/{audit_id}", headers=client.headers)
         assert persisted_audit.status_code == 200
         assert persisted_audit.json()["issues_found"] == 4
 
         # Cleanup
-        del_res = client2.delete(f"/api/products/{pid}")
+        del_res = client2.delete(f"/api/products/{pid}", headers=client.headers)
         assert del_res.status_code == 200
         assert del_res.json()["deleted"] is True

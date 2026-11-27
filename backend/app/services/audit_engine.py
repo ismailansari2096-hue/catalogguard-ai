@@ -6,7 +6,7 @@ from app.models import ActivityLog, AuditIssue, Evidence, ListingAudit, Product,
 from app.services.claim_detector import detect_unsupported_claims
 from app.services.csv_templates import get_template, parse_and_validate_csv
 from app.services.gemini_service import generate_seller_explanation
-from app.services.storage import get_audit_csv_path
+from app.services.storage import read_audit_csv_bytes
 from app.services.terminology import compare_attribute_values
 
 AUDITED_ATTRIBUTES = ["name", "brand", "category", "color", "material", "dimensions"]
@@ -66,11 +66,13 @@ def run_listing_audit(
     original_filename: str,
     stored_csv_filename: str,
     csv_bytes: bytes,
+    owner_id: Optional[int] = None,
 ) -> ListingAudit:
     tpl = get_template(template_key)
     df = parse_and_validate_csv(csv_bytes, template_key)
 
     audit = ListingAudit(
+        owner_id=owner_id,
         marketplace_template=tpl.key,
         original_filename=original_filename,
         stored_csv_path=stored_csv_filename,
@@ -86,8 +88,11 @@ def run_listing_audit(
     db.add(audit)
     db.flush()
 
+    prod_q = db.query(Product)
+    if owner_id is not None:
+        prod_q = prod_q.filter(Product.owner_id == owner_id)
     products_by_sku: Dict[str, Product] = {
-        p.sku.strip().lower(): p for p in db.query(Product).all()
+        p.sku.strip().lower(): p for p in prod_q.all()
     }
 
     issues_to_create: List[AuditIssue] = []
@@ -256,6 +261,7 @@ def run_listing_audit(
 
     db.add(
         ActivityLog(
+            owner_id=owner_id,
             entity_type="audit",
             entity_id=audit.id,
             action="audit_completed",
@@ -272,8 +278,7 @@ def run_listing_audit(
 
 def export_corrected_csv(db: Session, audit: ListingAudit) -> Tuple[bytes, str]:
     tpl = get_template(audit.marketplace_template)
-    csv_path = get_audit_csv_path(audit.stored_csv_path)
-    csv_bytes = csv_path.read_bytes()
+    csv_bytes = read_audit_csv_bytes(audit.stored_csv_path)
     df = parse_and_validate_csv(csv_bytes, audit.marketplace_template)
 
     approved_issues = (
@@ -315,6 +320,7 @@ def export_corrected_csv(db: Session, audit: ListingAudit) -> Tuple[bytes, str]:
 
     db.add(
         ActivityLog(
+            owner_id=audit.owner_id,
             entity_type="export",
             entity_id=audit.id,
             action="csv_exported",

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import ActivityLog, Product, ProductAttribute
+from app.models import ActivityLog, Product, ProductAttribute, User
 from app.schemas import (
     ProductCreate,
     ProductDetailOut,
@@ -12,6 +12,7 @@ from app.schemas import (
     ProductOut,
     ProductUpdate,
 )
+from app.services.auth import get_current_user
 
 router = APIRouter(prefix="/api/products", tags=["products"])
 
@@ -46,8 +47,9 @@ def list_products(
     category: Optional[str] = Query(default=None),
     confirmed_only: bool = Query(default=False),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    query = db.query(Product)
+    query = db.query(Product).filter(Product.owner_id == current_user.id)
     if search and search.strip():
         term = f"%{search.strip()}%"
         query = query.filter(
@@ -68,8 +70,16 @@ def list_products(
 
 
 @router.post("", response_model=ProductOut, status_code=status.HTTP_201_CREATED)
-def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
-    existing = db.query(Product).filter(Product.sku == payload.sku.strip()).first()
+def create_product(
+    payload: ProductCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    existing = (
+        db.query(Product)
+        .filter(Product.owner_id == current_user.id, Product.sku == payload.sku.strip())
+        .first()
+    )
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -77,6 +87,7 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
         )
 
     product = Product(
+        owner_id=current_user.id,
         sku=payload.sku.strip(),
         name=payload.name.strip(),
         category=payload.category.strip(),
@@ -107,6 +118,7 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
 
     db.add(
         ActivityLog(
+            owner_id=current_user.id,
             entity_type="product",
             entity_id=product.id,
             action="product_created",
@@ -119,8 +131,16 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/{product_id}", response_model=ProductDetailOut)
-def get_product(product_id: int, db: Session = Depends(get_db)):
-    product = db.query(Product).filter(Product.id == product_id).first()
+def get_product(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id, Product.owner_id == current_user.id)
+        .first()
+    )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
 
@@ -133,15 +153,32 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
 
 
 @router.put("/{product_id}", response_model=ProductOut)
-def update_product(product_id: int, payload: ProductUpdate, db: Session = Depends(get_db)):
-    product = db.query(Product).filter(Product.id == product_id).first()
+def update_product(
+    product_id: int,
+    payload: ProductUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id, Product.owner_id == current_user.id)
+        .first()
+    )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
 
     update_data = payload.model_dump(exclude_unset=True)
     if "sku" in update_data and update_data["sku"]:
         new_sku = update_data["sku"].strip()
-        dup = db.query(Product).filter(Product.sku == new_sku, Product.id != product_id).first()
+        dup = (
+            db.query(Product)
+            .filter(
+                Product.owner_id == current_user.id,
+                Product.sku == new_sku,
+                Product.id != product_id,
+            )
+            .first()
+        )
         if dup:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -156,6 +193,7 @@ def update_product(product_id: int, payload: ProductUpdate, db: Session = Depend
 
     db.add(
         ActivityLog(
+            owner_id=current_user.id,
             entity_type="product",
             entity_id=product.id,
             action="product_updated",
@@ -168,8 +206,16 @@ def update_product(product_id: int, payload: ProductUpdate, db: Session = Depend
 
 
 @router.delete("/{product_id}")
-def delete_product(product_id: int, db: Session = Depends(get_db)):
-    product = db.query(Product).filter(Product.id == product_id).first()
+def delete_product(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id, Product.owner_id == current_user.id)
+        .first()
+    )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
 
@@ -178,6 +224,7 @@ def delete_product(product_id: int, db: Session = Depends(get_db)):
     db.delete(product)
     db.add(
         ActivityLog(
+            owner_id=current_user.id,
             entity_type="product",
             entity_id=product_id,
             action="product_deleted",
@@ -193,8 +240,13 @@ def confirm_product_master(
     product_id: int,
     payload: ProductMasterConfirmRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    product = db.query(Product).filter(Product.id == product_id).first()
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id, Product.owner_id == current_user.id)
+        .first()
+    )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
 
@@ -253,6 +305,7 @@ def confirm_product_master(
 
     db.add(
         ActivityLog(
+            owner_id=current_user.id,
             entity_type="master",
             entity_id=product.id,
             action="master_confirmed",

@@ -5,11 +5,12 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import AuditIssue, ListingAudit
+from app.models import AuditIssue, ListingAudit, User
 from app.schemas import ListingAuditDetailOut, ListingAuditOut
 from app.services.audit_engine import export_corrected_csv, run_listing_audit
+from app.services.auth import get_current_user
 from app.services.csv_templates import MARKETPLACE_TEMPLATES, get_template
-from app.services.storage import save_audit_csv
+from app.services.storage import delete_audit_csv_file, save_audit_csv
 
 router = APIRouter(prefix="/api/audits", tags=["audits"])
 
@@ -52,9 +53,13 @@ def download_sample_template(template_key: str):
 
 
 @router.get("", response_model=List[ListingAuditOut])
-def list_audits(db: Session = Depends(get_db)):
+def list_audits(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     return (
         db.query(ListingAudit)
+        .filter(ListingAudit.owner_id == current_user.id)
         .order_by(ListingAudit.created_at.desc(), ListingAudit.id.desc())
         .all()
     )
@@ -65,6 +70,7 @@ async def create_and_run_audit(
     file: UploadFile = File(...),
     marketplace_template: str = Form(...),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     get_template(marketplace_template)
     stored_filename, csv_bytes = await save_audit_csv(file)
@@ -77,14 +83,10 @@ async def create_and_run_audit(
             original_filename=original_name,
             stored_csv_filename=stored_filename,
             csv_bytes=csv_bytes,
+            owner_id=current_user.id,
         )
     except Exception:
-        from app.services.storage import get_audit_csv_path
-
-        try:
-            get_audit_csv_path(stored_filename).unlink(missing_ok=True)
-        except Exception:
-            pass
+        delete_audit_csv_file(stored_filename)
         raise
     issues = (
         db.query(AuditIssue)
@@ -99,8 +101,16 @@ async def create_and_run_audit(
 
 
 @router.get("/{audit_id}", response_model=ListingAuditDetailOut)
-def get_audit_detail(audit_id: int, db: Session = Depends(get_db)):
-    audit = db.query(ListingAudit).filter(ListingAudit.id == audit_id).first()
+def get_audit_detail(
+    audit_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    audit = (
+        db.query(ListingAudit)
+        .filter(ListingAudit.id == audit_id, ListingAudit.owner_id == current_user.id)
+        .first()
+    )
     if not audit:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
 
@@ -117,8 +127,16 @@ def get_audit_detail(audit_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{audit_id}/export")
-def export_audit_csv(audit_id: int, db: Session = Depends(get_db)):
-    audit = db.query(ListingAudit).filter(ListingAudit.id == audit_id).first()
+def export_audit_csv(
+    audit_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    audit = (
+        db.query(ListingAudit)
+        .filter(ListingAudit.id == audit_id, ListingAudit.owner_id == current_user.id)
+        .first()
+    )
     if not audit:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit not found.")
 

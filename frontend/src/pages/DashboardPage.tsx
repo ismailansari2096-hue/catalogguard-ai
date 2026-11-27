@@ -11,19 +11,23 @@ import {
   Upload,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { DashboardStats } from '../types';
+import { StatusBadge } from '../components/StatusBadge';
+import type { DashboardStats, MonitoringSummary } from '../types';
 
 export const DashboardPage: React.FC = () => {
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [monitoring, setMonitoring] = useState<MonitoringSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    api
-      .getDashboard()
-      .then((data) => {
-        if (active) setStats(data);
+    Promise.all([api.getDashboard(), api.getMonitoringSummary()])
+      .then(([data, mon]) => {
+        if (active) {
+          setStats(data);
+          setMonitoring(mon);
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Failed to load dashboard.');
@@ -218,6 +222,69 @@ export const DashboardPage: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Catalog Monitoring Summary */}
+      {monitoring && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 overflow-hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Catalog Monitoring</h2>
+              <p className="text-xs text-slate-500">
+                Active drift, recurring conflict, and SLA ({monitoring.sla_hours}h) alerts.
+              </p>
+            </div>
+            <Link
+              to="/monitoring"
+              className="text-xs font-medium text-brand-700 hover:underline self-start sm:self-auto"
+            >
+              Open Monitoring Console →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="text-slate-500">Active Alerts</div>
+              <div className="text-lg font-semibold text-slate-900">{monitoring.total_active_alerts}</div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="text-slate-500">Critical</div>
+              <div className="text-lg font-semibold text-rose-700">{monitoring.critical_alerts}</div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="text-slate-500">High-Risk Pending</div>
+              <div className="text-lg font-semibold text-rose-700">{monitoring.high_risk_pending}</div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="text-slate-500">Recurring Conflicts</div>
+              <div className="text-lg font-semibold text-amber-700">{monitoring.recurring_conflicts}</div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="text-slate-500">Overdue Reviews</div>
+              <div className="text-lg font-semibold text-amber-700">{monitoring.overdue_reviews}</div>
+            </div>
+          </div>
+
+          {monitoring.recent_drift.length > 0 && (
+            <div className="space-y-2 pt-1">
+              <div className="text-xs font-medium text-slate-700">Recently Detected Catalog Drift</div>
+              {monitoring.recent_drift.map((d) => (
+                <div
+                  key={d.id}
+                  className="flex items-center justify-between gap-2 text-xs border border-slate-100 rounded-lg px-3 py-2"
+                >
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <StatusBadge status={(d.metadata_json?.severity as string) || 'medium'} />
+                    <span className="truncate text-slate-700 min-w-0">{d.explanation}</span>
+                  </div>
+                  <Link to="/monitoring" className="text-brand-700 hover:underline shrink-0">
+                    Review
+                  </Link>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

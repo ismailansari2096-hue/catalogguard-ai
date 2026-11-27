@@ -93,6 +93,14 @@ def test_extracted_attributes_remain_unconfirmed_until_seller_confirms(sample_pn
     mock_client.models.generate_content.return_value = SimpleNamespace(text=valid_json)
 
     with TestClient(app) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={"email": "gemini@catalogguard.ai", "password": "Password123!", "full_name": "Gemini Tester"},
+        )
+        if reg.status_code == 409:
+            reg = client.post("/api/auth/login", json={"email": "gemini@catalogguard.ai", "password": "Password123!"})
+        client.headers["Authorization"] = f"Bearer {reg.json()['access_token']}"
+
         prod = client.post(
             "/api/products",
             json={"sku": "GEM-TEST-01", "name": "Test Shirt", "category": "Apparel"},

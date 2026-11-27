@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  Bot,
   CheckCircle2,
   Eye,
   FileText,
@@ -26,6 +27,7 @@ interface EditableAttr {
 
 export const ProductDetailPage: React.FC = () => {
   const { productId } = useParams<{ productId: string }>();
+  const navigate = useNavigate();
   const id = Number(productId);
 
   const [product, setProduct] = useState<ProductDetail | null>(null);
@@ -50,6 +52,7 @@ export const ProductDetailPage: React.FC = () => {
   const [newAttrName, setNewAttrName] = useState('');
   const [newAttrValue, setNewAttrValue] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [optMarketplace, setOptMarketplace] = useState<'marketplace_a' | 'marketplace_b'>('marketplace_a');
 
   const loadProduct = useCallback(async () => {
     if (!id) return;
@@ -262,15 +265,71 @@ export const ProductDetailPage: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleConfirmMaster}
-          disabled={confirming}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-brand-600 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50 self-start"
-        >
-          <CheckCircle2 className="w-4 h-4" />
-          {confirming ? 'Confirming...' : 'Confirm Product Master'}
-        </button>
+        <div className="flex items-center gap-2.5 self-start flex-wrap">
+          <div className="flex items-center gap-2">
+            <select
+              value={optMarketplace}
+              onChange={(e) => setOptMarketplace(e.target.value as 'marketplace_a' | 'marketplace_b')}
+              aria-label="Target marketplace for listing suggestions"
+              className="px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-700"
+            >
+              <option value="marketplace_a">Marketplace A</option>
+              <option value="marketplace_b">Marketplace B</option>
+            </select>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const run = await api.startAgentRun({
+                    workflow_type: 'listing_optimization',
+                    product_id: product.id,
+                    target_marketplace: optMarketplace,
+                  });
+                  navigate(`/agents?run=${run.id}`);
+                } catch (err) {
+                  setBanner({
+                    type: 'error',
+                    text: err instanceof Error ? err.message : 'Failed to generate listing suggestions.',
+                  });
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-brand-600" />
+              Generate Listing Suggestions
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const run = await api.startAgentRun({
+                  workflow_type: 'visual_audit',
+                  product_id: product.id,
+                });
+                navigate(`/agents?run=${run.id}`);
+              } catch (err) {
+                setBanner({
+                  type: 'error',
+                  text: err instanceof Error ? err.message : 'Failed to start Visual Audit.',
+                });
+              }
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-brand-200 bg-brand-50 text-sm font-medium text-brand-700 hover:bg-brand-100"
+          >
+            <Bot className="w-4 h-4" />
+            Run Visual Audit
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmMaster}
+            disabled={confirming}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-brand-600 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            {confirming ? 'Confirming...' : 'Confirm Product Master'}
+          </button>
+        </div>
       </div>
 
       {banner && (

@@ -4,7 +4,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import init_db
-from app.routers import ai, approvals, audits, dashboard, evidence, health, products
+from app.routers import agents, ai, approvals, audits, auth, dashboard, evidence, health, monitoring, products, risk
+from app.services.agent_orchestrator import recover_stale_agent_runs
 
 logging.basicConfig(
     level=logging.INFO,
@@ -15,6 +16,7 @@ logging.basicConfig(
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    recover_stale_agent_runs()
     settings.upload_path.mkdir(parents=True, exist_ok=True)
     yield
 
@@ -35,9 +37,13 @@ app.add_middleware(
 )
 
 app.include_router(health.router)
+app.include_router(auth.router)
 app.include_router(dashboard.router)
 app.include_router(products.router)
 app.include_router(evidence.router)
 app.include_router(ai.router)
 app.include_router(audits.router)
 app.include_router(approvals.router)
+app.include_router(agents.router)
+app.include_router(monitoring.router)
+app.include_router(risk.router)

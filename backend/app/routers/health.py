@@ -15,5 +15,6 @@ def health_check(db: Session = Depends(get_db)):
         "app": settings.app_name,
         "environment": settings.app_env,
         "database": "connected",
+        "storage_backend": settings.storage_backend,
         "gemini_configured": settings.gemini_configured,
     }

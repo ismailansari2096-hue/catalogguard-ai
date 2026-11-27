@@ -3,8 +3,9 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import ActivityLog, ApprovalHistory, AuditIssue
+from app.models import ActivityLog, ApprovalHistory, AuditIssue, ListingAudit, User
 from app.schemas import ApprovalHistoryOut, AuditIssueOut, IssueReviewRequest
+from app.services.auth import get_current_user
 
 router = APIRouter(prefix="/api/issues", tags=["approvals"])
 
@@ -14,8 +15,16 @@ def approve_issue(
     issue_id: int,
     payload: IssueReviewRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    issue = db.query(AuditIssue).filter(AuditIssue.id == issue_id).first()
+    issue = (
+        db.query(AuditIssue)
+        .filter(
+            AuditIssue.id == issue_id,
+            AuditIssue.audit.has(ListingAudit.owner_id == current_user.id),
+        )
+        .first()
+    )
     if not issue:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit issue not found.")
 
@@ -42,6 +51,7 @@ def approve_issue(
     )
     db.add(
         ActivityLog(
+            owner_id=current_user.id,
             entity_type="approval",
             entity_id=issue.id,
             action="issue_approved",
@@ -61,8 +71,16 @@ def reject_issue(
     issue_id: int,
     payload: IssueReviewRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    issue = db.query(AuditIssue).filter(AuditIssue.id == issue_id).first()
+    issue = (
+        db.query(AuditIssue)
+        .filter(
+            AuditIssue.id == issue_id,
+            AuditIssue.audit.has(ListingAudit.owner_id == current_user.id),
+        )
+        .first()
+    )
     if not issue:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit issue not found.")
 
@@ -86,6 +104,7 @@ def reject_issue(
     )
     db.add(
         ActivityLog(
+            owner_id=current_user.id,
             entity_type="approval",
             entity_id=issue.id,
             action="issue_rejected",
@@ -98,8 +117,19 @@ def reject_issue(
 
 
 @router.get("/{issue_id}/history", response_model=List[ApprovalHistoryOut])
-def get_issue_history(issue_id: int, db: Session = Depends(get_db)):
-    issue = db.query(AuditIssue).filter(AuditIssue.id == issue_id).first()
+def get_issue_history(
+    issue_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    issue = (
+        db.query(AuditIssue)
+        .filter(
+            AuditIssue.id == issue_id,
+            AuditIssue.audit.has(ListingAudit.owner_id == current_user.id),
+        )
+        .first()
+    )
     if not issue:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audit issue not found.")
 

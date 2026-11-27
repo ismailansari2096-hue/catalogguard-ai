@@ -1,9 +1,11 @@
+import secrets
 from pathlib import Path
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+_EPHEMERAL_DEV_JWT_SECRET = secrets.token_urlsafe(32)
 
 
 class Settings(BaseSettings):
@@ -18,10 +20,42 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{(BASE_DIR / 'data' / 'catalogguard.db').as_posix()}"
     upload_dir: str = str(BASE_DIR / "uploads")
     max_upload_size_mb: int = 10
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost"
 
+    # Durable Object Storage ("local" or "s3")
+    storage_backend: str = "local"
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    s3_region: str = "us-east-1"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+
+    # Authentication & Security
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 720  # 12 hours
+    google_client_id: str = ""
+
+    # AI & Monitoring
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
+    monitoring_sla_hours: int = 24
+
+    @property
+    def normalized_database_url(self) -> str:
+        url = (self.database_url or "").strip()
+        if url.startswith("postgres://"):
+            return url.replace("postgres://", "postgresql+psycopg://", 1)
+        if url.startswith("postgresql://") and "+psycopg" not in url:
+            return url.replace("postgresql://", "postgresql+psycopg://", 1)
+        return url
+
+    @property
+    def effective_jwt_secret(self) -> str:
+        val = (self.jwt_secret_key or "").strip()
+        if val and val != "change_me_to_a_long_random_secret":
+            return val
+        return _EPHEMERAL_DEV_JWT_SECRET
 
     @property
     def cors_origin_list(self) -> List[str]:
@@ -38,6 +72,15 @@ class Settings(BaseSettings):
             path = BASE_DIR / path
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    @property
+    def s3_configured(self) -> bool:
+        return (
+            self.storage_backend.lower() == "s3"
+            and bool(self.s3_bucket.strip())
+            and bool(self.s3_access_key_id.strip())
+            and bool(self.s3_secret_access_key.strip())
+        )
 
     @property
     def gemini_configured(self) -> bool:

@@ -1,13 +1,13 @@
 from pathlib import Path
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import ActivityLog, Evidence, Product
+from app.models import ActivityLog, Evidence, Product, User
 from app.schemas import EvidenceOut
+from app.services.auth import get_current_user
 from app.services.storage import (
     delete_evidence_file,
-    get_evidence_file_path,
+    read_evidence_bytes,
     save_evidence_file,
 )
 
@@ -33,8 +33,13 @@ async def upload_evidence(
     evidence_type: str = Form(default="product_image"),
     notes: str = Form(default=""),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    product = db.query(Product).filter(Product.id == product_id).first()
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id, Product.owner_id == current_user.id)
+        .first()
+    )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
 
@@ -63,6 +68,7 @@ async def upload_evidence(
 
     db.add(
         ActivityLog(
+            owner_id=current_user.id,
             entity_type="evidence",
             entity_id=evidence.id,
             action="evidence_uploaded",
@@ -75,22 +81,38 @@ async def upload_evidence(
 
 
 @router.get("/evidence/{evidence_id}/file")
-def get_evidence_file(evidence_id: int, db: Session = Depends(get_db)):
-    evidence = db.query(Evidence).filter(Evidence.id == evidence_id).first()
+def get_evidence_file(
+    evidence_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    evidence = (
+        db.query(Evidence)
+        .filter(Evidence.id == evidence_id, Evidence.product.has(Product.owner_id == current_user.id))
+        .first()
+    )
     if not evidence:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence not found.")
 
-    file_path = get_evidence_file_path(evidence.stored_filename)
-    return FileResponse(
-        path=file_path,
+    data = read_evidence_bytes(evidence.stored_filename)
+    return Response(
+        content=data,
         media_type=evidence.mime_type,
-        filename=evidence.original_filename,
+        headers={"Content-Disposition": f'inline; filename="{evidence.original_filename}"'},
     )
 
 
 @router.delete("/evidence/{evidence_id}")
-def delete_evidence(evidence_id: int, db: Session = Depends(get_db)):
-    evidence = db.query(Evidence).filter(Evidence.id == evidence_id).first()
+def delete_evidence(
+    evidence_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    evidence = (
+        db.query(Evidence)
+        .filter(Evidence.id == evidence_id, Evidence.product.has(Product.owner_id == current_user.id))
+        .first()
+    )
     if not evidence:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence not found.")
 
@@ -99,6 +121,7 @@ def delete_evidence(evidence_id: int, db: Session = Depends(get_db)):
     db.delete(evidence)
     db.add(
         ActivityLog(
+            owner_id=current_user.id,
             entity_type="evidence",
             entity_id=evidence_id,
             action="evidence_deleted",

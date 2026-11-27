@@ -21,6 +21,13 @@ from app.services.storage import _safe_resolve  # noqa: E402
 @pytest.fixture()
 def client():
     with TestClient(app) as c:
+        res = c.post(
+            "/api/auth/register",
+            json={"email": "qa@catalogguard.ai", "password": "Password123!", "full_name": "QA Tester"},
+        )
+        if res.status_code == 409:
+            res = c.post("/api/auth/login", json={"email": "qa@catalogguard.ai", "password": "Password123!"})
+        c.headers["Authorization"] = f"Bearer {res.json()['access_token']}"
         yield c
 
 
