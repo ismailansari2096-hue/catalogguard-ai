@@ -2,7 +2,6 @@ import json
 import logging
 import re
 from typing import Dict, List, Optional, Tuple
-from google import genai
 from google.genai import types
 from sqlalchemy.orm import Session
 from app.config import settings
@@ -11,7 +10,7 @@ from app.schemas import ListingOptimizationResult
 from app.services.agent_workflows import AgentFindingDraft, AgentStepResult, _target_products
 from app.services.claim_detector import CLAIM_RULES
 from app.services.csv_templates import get_template
-from app.services.gemini_service import _sanitize_error_message
+from app.services.gemini_service import _sanitize_error_message, generate_gemini_content
 
 logger = logging.getLogger("catalogguard.optimization_agent")
 
@@ -122,18 +121,14 @@ Confirmed Product Master Facts:
 {chr(10).join(facts_lines)}
 """.strip()
 
-    client = genai.Client(
-        api_key=settings.gemini_api_key.strip(),
-        http_options=types.HttpOptions(timeout=45000),
-    )
-    response = client.models.generate_content(
-        model=settings.gemini_model,
+    response = generate_gemini_content(
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=ListingOptimizationResult,
             temperature=0.2,
         ),
+        operation="listing optimization",
     )
     raw_text = (response.text or "").strip()
     if not raw_text:
@@ -237,7 +232,11 @@ def run_listing_optimization_agent(
                 product.id,
                 type(exc).__name__,
             )
-            errors.append(_sanitize_error_message(exc, settings.gemini_api_key))
+            errors.append(
+                _sanitize_error_message(
+                    exc, settings.gemini_api_key, operation="listing optimization"
+                )
+            )
             continue
 
         confirmed_corpus_lower = " ".join(

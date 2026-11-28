@@ -272,7 +272,7 @@ def test_visual_agent_reads_database_stored_evidence_without_mocking_service(
     ):
         pid, ev_ids = _setup_product_with_images(client, tmp_path, "VIS-DBSTORE-01", count=1)
 
-        with patch("app.services.visual_intelligence_agent.genai.Client", return_value=mock_client):
+        with patch("app.services.gemini_service.genai.Client", return_value=mock_client):
             run_res = client.post(
                 "/api/agents/runs",
                 json={"workflow_type": "visual_audit", "product_id": pid},
@@ -291,11 +291,12 @@ def test_visual_agent_reads_database_stored_evidence_without_mocking_service(
         # Verify Gemini failure still returns failed step cleanly without NameError
         mock_err = MagicMock()
         mock_err.models.generate_content.side_effect = RuntimeError("503 SERVICE_UNAVAILABLE")
-        with patch("app.services.visual_intelligence_agent.genai.Client", return_value=mock_err):
-            err_res = client.post(
-                "/api/agents/runs",
-                json={"workflow_type": "visual_audit", "product_id": pid},
-            )
+        with patch("app.services.gemini_service.genai.Client", return_value=mock_err):
+            with patch("app.services.gemini_service.time.sleep"):
+                err_res = client.post(
+                    "/api/agents/runs",
+                    json={"workflow_type": "visual_audit", "product_id": pid},
+                )
             assert err_res.status_code == 202
             err_detail = client.get(f"/api/agents/runs/{err_res.json()['id']}").json()
             assert err_detail["status"] == "partial_failed"

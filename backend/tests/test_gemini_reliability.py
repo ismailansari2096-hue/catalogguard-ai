@@ -129,3 +129,183 @@ def test_extracted_attributes_remain_unconfirmed_until_seller_confirms(sample_pn
         assert ai_attrs[0]["is_confirmed"] is False
 
         client.delete(f"/api/products/{pid}")
+
+
+def test_503_retries_and_succeeds(sample_png: Path):
+    valid_json = AIExtractionResult(
+        summary="Label shows Cotton.",
+        extracted_attributes=[],
+        detected_claims=[],
+        warnings=[],
+    ).model_dump_json()
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = [
+        RuntimeError("503 UNAVAILABLE: high demand"),
+        SimpleNamespace(text=valid_json),
+    ]
+    with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+        with patch("app.services.gemini_service.genai.Client", return_value=mock_client):
+            with patch("app.services.gemini_service.time.sleep") as mock_sleep:
+                res = extract_evidence_attributes(10, sample_png, "image/png", "label_tag", "Test Shirt")
+
+    assert res.status == "completed"
+    assert mock_client.models.generate_content.call_count == 2
+    assert mock_sleep.call_count == 1
+
+
+def test_429_temporary_rate_limit_retries_and_respects_retry_after(sample_png: Path):
+    valid_json = AIExtractionResult(
+        summary="Label shows Cotton.",
+        extracted_attributes=[],
+        detected_claims=[],
+        warnings=[],
+    ).model_dump_json()
+
+    rate_exc = RuntimeError("429 RESOURCE_EXHAUSTED: Retry-After: 3")
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = [
+        rate_exc,
+        SimpleNamespace(text=valid_json),
+    ]
+    with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+        with patch("app.services.gemini_service.genai.Client", return_value=mock_client):
+            with patch("app.services.gemini_service.time.sleep") as mock_sleep:
+                res = extract_evidence_attributes(11, sample_png, "image/png", "label_tag", "Test Shirt")
+
+    assert res.status == "completed"
+    assert mock_client.models.generate_content.call_count == 2
+    assert mock_sleep.call_count == 1
+    assert mock_sleep.call_args[0][0] >= 3.0
+
+
+def test_429_exhausted_quota_fails_without_retries(sample_png: Path):
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = RuntimeError(
+        "429 RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details."
+    )
+    with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+        with patch("app.services.gemini_service.genai.Client", return_value=mock_client):
+            with patch("app.services.gemini_service.time.sleep") as mock_sleep:
+                res = extract_evidence_attributes(12, sample_png, "image/png", "label_tag", "Test Shirt")
+
+    assert res.status == "failed"
+    assert res.result is None
+    assert mock_client.models.generate_content.call_count == 1
+    assert mock_sleep.call_count == 0
+    assert "quota exhausted" in (res.error or "").lower()
+
+
+def test_504_timeout_gets_at_most_one_retry(sample_png: Path):
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = RuntimeError("504 DEADLINE_EXCEEDED")
+    with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+        with patch("app.services.gemini_service.genai.Client", return_value=mock_client):
+            with patch("app.services.gemini_service.time.sleep") as mock_sleep:
+                res = extract_evidence_attributes(13, sample_png, "image/png", "label_tag", "Test Shirt")
+
+    assert res.status == "failed"
+    assert res.result is None
+    assert mock_client.models.generate_content.call_count == 2  # 1 initial + 1 retry max
+    assert mock_sleep.call_count == 1
+    assert "timed out" in (res.error or "").lower()
+
+
+def test_401_403_400_and_invalid_key_fail_immediately(sample_png: Path):
+    for err_msg in [
+        "401 UNAUTHENTICATED",
+        "403 PERMISSION_DENIED",
+        "400 INVALID_ARGUMENT: bad schema",
+        "400 API_KEY_INVALID",
+    ]:
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = RuntimeError(err_msg)
+        with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+            with patch("app.services.gemini_service.genai.Client", return_value=mock_client):
+                with patch("app.services.gemini_service.time.sleep") as mock_sleep:
+                    res = extract_evidence_attributes(14, sample_png, "image/png", "label_tag", "Test Shirt")
+
+        assert res.status == "failed"
+        assert res.result is None
+        assert mock_client.models.generate_content.call_count == 1
+        assert mock_sleep.call_count == 0
+
+
+def test_max_retry_count_and_timeout_config_enforced(sample_png: Path):
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = RuntimeError("503 UNAVAILABLE")
+    with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+        with patch.object(settings, "gemini_timeout_seconds", 30):
+            with patch.object(settings, "gemini_max_retries", 2):
+                with patch("app.services.gemini_service.genai.Client", return_value=mock_client) as client_cls:
+                    with patch("app.services.gemini_service.time.sleep") as mock_sleep:
+                        res = extract_evidence_attributes(15, sample_png, "image/png", "label_tag", "Test Shirt")
+
+    assert res.status == "failed"
+    assert res.result is None
+    assert mock_client.models.generate_content.call_count == 3  # 1 initial + 2 retries
+    assert mock_sleep.call_count == 2
+    http_opts = client_cls.call_args.kwargs["http_options"]
+    assert http_opts.timeout == 30000
+
+
+def test_m2_and_m3_use_shared_helper_and_operation_messages(tmp_path: Path):
+    from app.database import Base, SessionLocal, engine
+    from app.models import Evidence, Product, ProductAttribute, User
+    from app.services.auth import hash_password
+    from app.services.listing_optimization_agent import run_listing_optimization_agent
+    from app.services.visual_intelligence_agent import run_visual_intelligence_agent
+
+    Base.metadata.create_all(bind=engine)
+    img_bytes = (tmp_path / "m2.png")
+    from PIL import Image
+    Image.new("RGB", (32, 32), "blue").save(img_bytes)
+
+    db = SessionLocal()
+    try:
+        user = User(email="shared_helper@catalogguard.ai", password_hash=hash_password("Pass123!"), full_name="Helper Tester")
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        prod = Product(owner_id=user.id, sku="HELPER-01", name="Helper Shirt", category="Apparel", color="Blue", master_confirmed=True)
+        db.add(prod)
+        db.commit()
+        db.refresh(prod)
+
+        db.add(ProductAttribute(product_id=prod.id, attribute_name="color", value="Blue", source="manual", confidence=1.0, is_confirmed=True))
+        stored = "helper_m2.png"
+        (settings.upload_path / stored).write_bytes(img_bytes.read_bytes())
+        db.add(Evidence(product_id=prod.id, evidence_type="product_image", original_filename="m2.png", stored_filename=stored, mime_type="image/png", file_size_bytes=img_bytes.stat().st_size))
+        db.commit()
+
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = RuntimeError("503 UNAVAILABLE")
+        with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+            with patch("app.services.visual_intelligence_agent.read_evidence_bytes", return_value=img_bytes.read_bytes()):
+                with patch("app.services.gemini_service.genai.Client", return_value=mock_client):
+                    with patch("app.services.gemini_service.time.sleep"):
+                        m2 = run_visual_intelligence_agent(db, product_id=prod.id, audit_id=None)
+                        m3 = run_listing_optimization_agent(db, product_id=prod.id, audit_id=None)
+
+        assert m2.status == "failed"
+        assert m2.findings == []
+        assert "visual intelligence" in (m2.error_message or "").lower()
+        assert "gemini extraction error" not in (m2.error_message or "").lower()
+
+        assert m3.error_message is not None
+        assert "listing optimization" in m3.error_message.lower()
+        assert "gemini extraction error" not in m3.error_message.lower()
+        assert mock_client.models.generate_content.call_count == 6  # 3 attempts for M2 + 3 attempts for M3
+    finally:
+        db.close()
+
+
+def test_config_validates_positive_gemini_limits():
+    from pydantic import ValidationError
+    from app.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(gemini_timeout_seconds=0)
+    with pytest.raises(ValidationError):
+        Settings(gemini_max_retries=0)

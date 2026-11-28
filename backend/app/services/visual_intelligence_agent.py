@@ -1,14 +1,13 @@
 import json
 import logging
 from typing import Dict, List, Optional
-from google import genai
 from google.genai import types
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import AuditIssue, Evidence, Product
 from app.schemas import VisualAnalysisResult
 from app.services.agent_workflows import AgentFindingDraft, AgentStepResult, _target_products
-from app.services.gemini_service import _sanitize_error_message
+from app.services.gemini_service import _sanitize_error_message, generate_gemini_content
 from app.services.storage import read_evidence_bytes
 
 logger = logging.getLogger("catalogguard.visual_agent")
@@ -61,11 +60,6 @@ def analyze_product_images_with_gemini(
     listing_context: str,
     db: Optional[Session] = None,
 ) -> VisualAnalysisResult:
-    client = genai.Client(
-        api_key=settings.gemini_api_key.strip(),
-        http_options=types.HttpOptions(timeout=45000),
-    )
-
     confirmed_attrs = [
         f"{a.attribute_name}: {a.value}"
         for a in product.attributes
@@ -91,14 +85,14 @@ def analyze_product_images_with_gemini(
         )
         contents.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
 
-    response = client.models.generate_content(
-        model=settings.gemini_model,
+    response = generate_gemini_content(
         contents=contents,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=VisualAnalysisResult,
             temperature=0.1,
         ),
+        operation="visual intelligence",
     )
     raw_text = (response.text or "").strip()
     if not raw_text:
@@ -185,7 +179,11 @@ def run_visual_intelligence_agent(
                 product.id,
                 type(exc).__name__,
             )
-            errors.append(_sanitize_error_message(exc, settings.gemini_api_key))
+            errors.append(
+                _sanitize_error_message(
+                    exc, settings.gemini_api_key, operation="visual intelligence"
+                )
+            )
             continue
 
         ev_by_id = {ev.id: ev for ev in image_items}

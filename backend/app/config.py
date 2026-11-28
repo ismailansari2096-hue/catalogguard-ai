@@ -1,6 +1,7 @@
 import secrets
 from pathlib import Path
 from typing import List
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,8 +39,24 @@ class Settings(BaseSettings):
 
     # AI & Monitoring
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_timeout_seconds: int = 45
+    gemini_max_retries: int = 2
     monitoring_sla_hours: int = 24
+
+    @field_validator("gemini_timeout_seconds")
+    @classmethod
+    def _validate_gemini_timeout_seconds(cls, value: int) -> int:
+        if value < 1 or value > 300:
+            raise ValueError("GEMINI_TIMEOUT_SECONDS must be between 1 and 300.")
+        return value
+
+    @field_validator("gemini_max_retries")
+    @classmethod
+    def _validate_gemini_max_retries(cls, value: int) -> int:
+        if value < 1 or value > 5:
+            raise ValueError("GEMINI_MAX_RETRIES must be between 1 and 5.")
+        return value
 
     @property
     def normalized_database_url(self) -> str:
