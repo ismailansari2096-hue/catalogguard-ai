@@ -81,7 +81,7 @@ def analyze_product_images_with_gemini(
 
     contents: list = [f"{VISUAL_PROMPT}\n\n{master_summary}"]
     for ev in image_items:
-        img_bytes = read_evidence_bytes(ev.stored_filename)
+        img_bytes = read_evidence_bytes(ev.stored_filename, db=db, owner_id=product.owner_id)
         mime = ev.mime_type if (ev.mime_type or "").startswith("image/") else "image/png"
         if mime == "image/jpg":
             mime = "image/jpeg"

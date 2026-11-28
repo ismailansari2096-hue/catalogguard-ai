@@ -278,7 +278,7 @@ def run_listing_audit(
 
 def export_corrected_csv(db: Session, audit: ListingAudit) -> Tuple[bytes, str]:
     tpl = get_template(audit.marketplace_template)
-    csv_bytes = read_audit_csv_bytes(audit.stored_csv_path)
+    csv_bytes = read_audit_csv_bytes(audit.stored_csv_path, db=db, owner_id=audit.owner_id)
     df = parse_and_validate_csv(csv_bytes, audit.marketplace_template)
 
     approved_issues = (

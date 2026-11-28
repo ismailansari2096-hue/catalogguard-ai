@@ -7,6 +7,7 @@ from app.schemas import EvidenceOut
 from app.services.auth import get_current_user
 from app.services.storage import (
     delete_evidence_file,
+    link_stored_file_evidence,
     read_evidence_bytes,
     save_evidence_file,
 )
@@ -50,7 +51,9 @@ async def upload_evidence(
             detail=f"Invalid evidence_type '{ev_type}'. Allowed: {', '.join(sorted(VALID_EVIDENCE_TYPES))}",
         )
 
-    stored_filename, mime_type, size_bytes = await save_evidence_file(file)
+    stored_filename, mime_type, size_bytes = await save_evidence_file(
+        file, db=db, owner_id=current_user.id
+    )
     original_name = Path(file.filename or "evidence").name
 
     evidence = Evidence(
@@ -65,6 +68,7 @@ async def upload_evidence(
     )
     db.add(evidence)
     db.flush()
+    link_stored_file_evidence(db, stored_filename, evidence.id)
 
     db.add(
         ActivityLog(
@@ -94,7 +98,7 @@ def get_evidence_file(
     if not evidence:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence not found.")
 
-    data = read_evidence_bytes(evidence.stored_filename)
+    data = read_evidence_bytes(evidence.stored_filename, db=db, owner_id=current_user.id)
     safe_dl = (evidence.original_filename or "evidence").replace('"', "").replace("\r", "").replace("\n", "")
     return Response(
         content=data,
@@ -130,5 +134,6 @@ def delete_evidence(
         )
     )
     db.commit()
-    delete_evidence_file(stored)
+    delete_evidence_file(stored, db=db, owner_id=current_user.id)
+    db.commit()
     return {"deleted": True, "id": evidence_id}

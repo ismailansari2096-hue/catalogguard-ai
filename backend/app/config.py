@@ -95,10 +95,13 @@ class Settings(BaseSettings):
                 "Production mode requires an external PostgreSQL DATABASE_URL; "
                 "SQLite on ephemeral container storage is prohibited."
             )
+        backend = (self.storage_backend or "").strip().lower()
+        if backend == "database":
+            return
         if not self.s3_configured:
             raise RuntimeError(
-                "Production mode requires S3-compatible object storage "
-                "(STORAGE_BACKEND=s3 with S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY)."
+                "Production mode requires persistent storage "
+                "(STORAGE_BACKEND=database or STORAGE_BACKEND=s3 with S3 credentials)."
             )
 
 

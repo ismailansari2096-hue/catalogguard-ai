@@ -97,7 +97,7 @@ def run_evidence_intelligence_agent(
                     )
                 continue
 
-            raw_bytes = read_evidence_bytes(ev.stored_filename)
+            raw_bytes = read_evidence_bytes(ev.stored_filename, db=db, owner_id=product.owner_id)
             extraction = extract_evidence_attributes(
                 evidence_id=ev.id,
                 file_bytes=raw_bytes,

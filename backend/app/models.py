@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     JSON,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -87,6 +88,30 @@ class Evidence(Base):
 
     product = relationship("Product", back_populates="evidence_items")
     supported_attributes = relationship("ProductAttribute", back_populates="evidence")
+    stored_file = relationship(
+        "StoredFile", back_populates="evidence", uselist=False, cascade="all, delete-orphan"
+    )
+
+
+class StoredFile(Base):
+    __tablename__ = "stored_files"
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    evidence_id = Column(
+        Integer, ForeignKey("evidence.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    category = Column(String(30), default="evidence", nullable=False, index=True)
+    storage_key = Column(String(255), unique=True, index=True, nullable=False)
+    original_filename = Column(String(255), nullable=False)
+    content_type = Column(String(120), nullable=False)
+    file_size_bytes = Column(Integer, nullable=False)
+    content = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    evidence = relationship("Evidence", back_populates="stored_file")
 
 
 class ProductAttribute(Base):

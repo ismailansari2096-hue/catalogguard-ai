@@ -35,11 +35,18 @@ def upgrade() -> None:
     # Products: add owner_id and scope SKU uniqueness to (owner_id, sku)
     existing_indexes = {idx["name"]: idx for idx in inspector.get_indexes("products")}
     existing_uqs = inspector.get_unique_constraints("products")
+    uq_names = {uq.get("name") for uq in existing_uqs if uq.get("name")}
     naming = {"uq": "uq_%(table_name)s_%(column_0_name)s"}
+    recreate_mode = "always" if bind.dialect.name == "sqlite" else "auto"
 
-    with op.batch_alter_table("products", recreate="always", naming_convention=naming) as batch_op:
+    with op.batch_alter_table("products", recreate=recreate_mode, naming_convention=naming) as batch_op:
         for idx_name, idx_info in existing_indexes.items():
-            if idx_info.get("column_names") == ["sku"] and idx_name and not idx_name.startswith("sqlite_autoindex_"):
+            if (
+                idx_info.get("column_names") == ["sku"]
+                and idx_name
+                and idx_name not in uq_names
+                and not idx_name.startswith("sqlite_autoindex_")
+            ):
                 batch_op.drop_index(idx_name)
         for uq in existing_uqs:
             if uq.get("column_names") == ["sku"]:

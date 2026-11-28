@@ -18,6 +18,7 @@ def health_check(db: Session = Depends(get_db)):
         "database": "connected",
         "database_backend": db_kind,
         "storage_backend": settings.storage_backend,
+        "database_storage_active": settings.storage_backend.lower() == "database",
         "s3_configured": settings.s3_configured,
         "gemini_configured": settings.gemini_configured,
         "google_auth_configured": bool(settings.google_client_id.strip()),

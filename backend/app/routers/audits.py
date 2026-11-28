@@ -73,7 +73,7 @@ async def create_and_run_audit(
     current_user: User = Depends(get_current_user),
 ):
     get_template(marketplace_template)
-    stored_filename, csv_bytes = await save_audit_csv(file)
+    stored_filename, csv_bytes = await save_audit_csv(file, db=db, owner_id=current_user.id)
     original_name = Path(file.filename or "listings.csv").name
 
     try:
@@ -86,7 +86,8 @@ async def create_and_run_audit(
             owner_id=current_user.id,
         )
     except Exception:
-        delete_audit_csv_file(stored_filename)
+        delete_audit_csv_file(stored_filename, db=db, owner_id=current_user.id)
+        db.commit()
         raise
     issues = (
         db.query(AuditIssue)

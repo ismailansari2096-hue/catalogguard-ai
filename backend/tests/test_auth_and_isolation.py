@@ -308,10 +308,18 @@ def test_production_persistence_guard():
         database_url="postgresql://user:pass@ep-host.neon.tech/neondb?sslmode=require",
         storage_backend="local",
     )
-    with pytest.raises(RuntimeError, match="S3-compatible"):
+    with pytest.raises(RuntimeError, match="persistent storage"):
         s_local.validate_production_persistence()
 
-    # Production with Neon PostgreSQL + Backblaze B2 S3 passes
+    # Production with Neon PostgreSQL + database BYTEA storage passes
+    s_db = Settings(
+        app_env="production",
+        database_url="postgresql://user:pass@ep-host.neon.tech/neondb?sslmode=require",
+        storage_backend="database",
+    )
+    s_db.validate_production_persistence()
+
+    # Production with Neon PostgreSQL + S3 passes
     s_ok = Settings(
         app_env="production",
         database_url="postgresql://user:pass@ep-host.neon.tech/neondb?sslmode=require",
@@ -323,3 +331,82 @@ def test_production_persistence_guard():
         s3_secret_access_key="appkey",
     )
     s_ok.validate_production_persistence()
+
+
+def test_database_storage_upload_download_delete_and_isolation(client: TestClient):
+    from app.config import settings as app_settings
+    from app.database import SessionLocal
+    from app.models import StoredFile
+
+    with patch.object(app_settings, "storage_backend", "database"):
+        # Register User A & User B
+        r_a = client.post(
+            "/api/auth/register",
+            json={"email": "dbstore_a@example.com", "password": "Password123!", "full_name": "DB Store A"},
+        )
+        assert r_a.status_code == 201
+        h_a = {"Authorization": f"Bearer {r_a.json()['access_token']}"}
+
+        r_b = client.post(
+            "/api/auth/register",
+            json={"email": "dbstore_b@example.com", "password": "Password123!", "full_name": "DB Store B"},
+        )
+        assert r_b.status_code == 201
+        h_b = {"Authorization": f"Bearer {r_b.json()['access_token']}"}
+
+        prod = client.post(
+            "/api/products",
+            headers=h_a,
+            json={"sku": "DBSTORE-01", "name": "DB Stored Product", "category": "Apparel"},
+        )
+        assert prod.status_code == 201
+        pid = prod.json()["id"]
+
+        # Reject invalid extension
+        bad_ext = client.post(
+            f"/api/products/{pid}/evidence",
+            headers=h_a,
+            files={"file": ("malware.exe", b"MZ", "application/octet-stream")},
+            data={"evidence_type": "product_image"},
+        )
+        assert bad_ext.status_code == 400
+
+        # Upload valid PNG to database storage
+        png_bytes = b"\x89PNG\r\n\x1a\nTEST_DB_BYTES"
+        up = client.post(
+            f"/api/products/{pid}/evidence",
+            headers=h_a,
+            files={"file": ("label.png", png_bytes, "image/png")},
+            data={"evidence_type": "label_tag", "notes": "DB stored"},
+        )
+        assert up.status_code == 201
+        ev_id = up.json()["id"]
+        stored_key = up.json()["stored_filename"]
+
+        # Verify StoredFile row linked to evidence_id & owner_id
+        db = SessionLocal()
+        sf = db.query(StoredFile).filter(StoredFile.storage_key == stored_key).first()
+        assert sf is not None
+        assert sf.evidence_id == ev_id
+        assert sf.file_size_bytes == len(png_bytes)
+        assert bytes(sf.content) == png_bytes
+        db.close()
+
+        # User A downloads exact bytes
+        dl_a = client.get(f"/api/evidence/{ev_id}/file", headers=h_a)
+        assert dl_a.status_code == 200
+        assert dl_a.content == png_bytes
+        assert dl_a.headers["content-type"].startswith("image/png")
+
+        # User B cannot read or delete User A's evidence
+        assert client.get(f"/api/evidence/{ev_id}/file", headers=h_b).status_code == 404
+        assert client.delete(f"/api/evidence/{ev_id}", headers=h_b).status_code == 404
+
+        # User A deletes evidence -> StoredFile removed
+        del_a = client.delete(f"/api/evidence/{ev_id}", headers=h_a)
+        assert del_a.status_code == 200
+        assert client.get(f"/api/evidence/{ev_id}/file", headers=h_a).status_code == 404
+
+        db2 = SessionLocal()
+        assert db2.query(StoredFile).filter(StoredFile.storage_key == stored_key).first() is None
+        db2.close()

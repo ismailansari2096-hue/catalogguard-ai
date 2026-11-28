@@ -30,7 +30,7 @@ def run_ai_extraction(
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent product not found.")
 
-    file_bytes = read_evidence_bytes(evidence.stored_filename)
+    file_bytes = read_evidence_bytes(evidence.stored_filename, db=db, owner_id=current_user.id)
     extraction = extract_evidence_attributes(
         evidence_id=evidence.id,
         file_bytes=file_bytes,
