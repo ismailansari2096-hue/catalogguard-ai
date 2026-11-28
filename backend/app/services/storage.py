@@ -2,6 +2,7 @@ import uuid
 from pathlib import Path
 from typing import Optional, Tuple
 import boto3
+from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 from fastapi import HTTPException, UploadFile, status
 from app.config import settings
@@ -22,6 +23,7 @@ def _s3_client():
         "aws_access_key_id": settings.s3_access_key_id.strip(),
         "aws_secret_access_key": settings.s3_secret_access_key.strip(),
         "region_name": settings.s3_region.strip() or "us-east-1",
+        "config": BotoConfig(signature_version="s3v4"),
     }
     if settings.s3_endpoint_url.strip():
         kwargs["endpoint_url"] = settings.s3_endpoint_url.strip()

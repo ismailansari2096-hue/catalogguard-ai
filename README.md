@@ -351,7 +351,7 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-- **Latest verified result:** **29 passed, 0 failed** (covers Alembic migrations `0001`–`0006` and rollback, email/password auth, mocked Google ID-token verification and account linking, IDOR and cross-user isolation, mocked S3 storage roundtrip, PostgreSQL URL normalization, CSV audit/export sanitization, Gemini error/timeout handling, and M1–M5 agents).
+- **Latest verified result:** **31 passed, 0 failed** (covers Alembic migrations `0001`–`0006` and rollback, email/password auth, mocked Google ID-token verification and account linking, IDOR and cross-user isolation, mocked S3 storage roundtrip, PostgreSQL URL normalization, production persistence guard, CSV audit/export sanitization, Gemini error/timeout handling, and M1–M5 agents).
 
 ### Frontend Production Build
 
@@ -377,11 +377,13 @@ CatalogGuard AI 2.0 is engineered to operate at a **₹0 INR** baseline:
 
 - **Open-Source Core:** FastAPI, React, Vite, SQLAlchemy, Alembic, Pandas, and SQLite carry zero licensing fees.
 - **Free Local Development:** Runs completely locally with Docker Compose or Python + Vite at ₹0.
-- **Free-Tier Public Deployment Path:**
+- **Free-Tier Public Deployment Path (Option A — ₹0, No Credit Card):**
   - **Frontend:** Vercel Hobby/free tier (`frontend/vercel.json`).
-  - **Backend & Database:** Render free web service + free PostgreSQL (`render.yaml`, `plan: free`), or Neon/Supabase free PostgreSQL tiers.
+  - **Backend:** Render Free web service (`render.yaml`, `plan: free`).
+  - **Database:** Neon Free PostgreSQL (`DATABASE_URL` with `?sslmode=require`; auto-scales to zero after 5 min idle without deleting data).
+  - **Evidence Storage:** Backblaze B2 Private Bucket (`STORAGE_BACKEND=s3`, 10 GB free without a credit card; all downloads/previews served privately through FastAPI).
   - **AI:** Google Gemini API free quota (graceful fallback when quota is unavailable).
-- **Important Caveats:** Third-party free tiers impose sleep, bandwidth, storage, or expiration limits (for example, Render free web services spin down when idle and Render free PostgreSQL instances expire after 30 days; some object storage providers such as Cloudflare R2 require adding a payment method during activation). Do not enable paid billing without explicit project authorization.
+- **Important Caveats:** When `APP_ENV=production`, the backend enforces external PostgreSQL + `STORAGE_BACKEND=s3` at startup (`validate_production_persistence`) so Render's ephemeral filesystem is never used for persistent data. Render Free web services spin down after 15 minutes of inactivity (~1 min cold start). Do not enable paid billing without explicit project authorization.
 
 ---
 

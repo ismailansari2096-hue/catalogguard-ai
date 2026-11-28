@@ -291,3 +291,35 @@ def test_malformed_jwt_sub_and_blank_registration_rejected(client: TestClient):
         json={"email": "     ", "full_name": "Valid User", "password": "Password123!"},
     )
     assert bad_email.status_code == 422
+
+
+def test_production_persistence_guard():
+    import pytest
+    from app.config import Settings
+
+    # Production with SQLite must fail
+    s_sqlite = Settings(app_env="production", database_url="sqlite:///./test.db", storage_backend="s3")
+    with pytest.raises(RuntimeError, match="PostgreSQL"):
+        s_sqlite.validate_production_persistence()
+
+    # Production with local storage must fail
+    s_local = Settings(
+        app_env="production",
+        database_url="postgresql://user:pass@ep-host.neon.tech/neondb?sslmode=require",
+        storage_backend="local",
+    )
+    with pytest.raises(RuntimeError, match="S3-compatible"):
+        s_local.validate_production_persistence()
+
+    # Production with Neon PostgreSQL + Backblaze B2 S3 passes
+    s_ok = Settings(
+        app_env="production",
+        database_url="postgresql://user:pass@ep-host.neon.tech/neondb?sslmode=require",
+        storage_backend="s3",
+        s3_bucket="catalogguard-evidence",
+        s3_endpoint_url="https://s3.us-west-004.backblazeb2.com",
+        s3_region="us-west-004",
+        s3_access_key_id="keyid",
+        s3_secret_access_key="appkey",
+    )
+    s_ok.validate_production_persistence()

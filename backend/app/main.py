@@ -15,9 +15,11 @@ logging.basicConfig(
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    settings.validate_production_persistence()
     init_db()
     recover_stale_agent_runs()
-    settings.upload_path.mkdir(parents=True, exist_ok=True)
+    if settings.storage_backend.lower() != "s3":
+        settings.upload_path.mkdir(parents=True, exist_ok=True)
     yield
 
 

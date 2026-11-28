@@ -87,5 +87,19 @@ class Settings(BaseSettings):
         key = (self.gemini_api_key or "").strip()
         return bool(key) and key != "your_gemini_api_key_here"
 
+    def validate_production_persistence(self) -> None:
+        if (self.app_env or "").strip().lower() != "production":
+            return
+        if self.normalized_database_url.startswith("sqlite"):
+            raise RuntimeError(
+                "Production mode requires an external PostgreSQL DATABASE_URL; "
+                "SQLite on ephemeral container storage is prohibited."
+            )
+        if not self.s3_configured:
+            raise RuntimeError(
+                "Production mode requires S3-compatible object storage "
+                "(STORAGE_BACKEND=s3 with S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY)."
+            )
+
 
 settings = Settings()
