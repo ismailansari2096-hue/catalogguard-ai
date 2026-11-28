@@ -59,6 +59,7 @@ def analyze_product_images_with_gemini(
     product: Product,
     image_items: List[Evidence],
     listing_context: str,
+    db: Optional[Session] = None,
 ) -> VisualAnalysisResult:
     client = genai.Client(
         api_key=settings.gemini_api_key.strip(),
@@ -175,7 +176,9 @@ def run_visual_intelligence_agent(
         )
 
         try:
-            analysis = analyze_product_images_with_gemini(product, image_items, listing_context)
+            analysis = analyze_product_images_with_gemini(
+                product, image_items, listing_context, db=db
+            )
         except Exception as exc:
             logger.warning(
                 "Visual Intelligence failed for product %s: %s",

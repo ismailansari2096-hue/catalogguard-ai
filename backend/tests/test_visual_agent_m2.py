@@ -239,3 +239,66 @@ def test_visual_missing_evidence_timeout_and_malformed_output(client: TestClient
             assert d2["findings"] == []
 
     client.delete(f"/api/products/{pid}")
+
+
+def test_visual_agent_reads_database_stored_evidence_without_mocking_service(
+    client: TestClient, tmp_path: Path
+):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    valid_visual_json = VisualAnalysisResult(
+        summary="Product photo matches confirmed Navy Blue Shirt.",
+        findings=[
+            VisualFindingItem(
+                finding_type="visual_match_confirmed",
+                attribute_name="color",
+                expected_value="Navy Blue",
+                observed_visual_value="Navy Blue",
+                observation_certainty="clear_observation",
+                confidence=0.95,
+                explanation="Uploaded image clearly matches confirmed Navy Blue color.",
+                comparison_source="product_master",
+                evidence_id=1,
+            )
+        ],
+    ).model_dump_json()
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = SimpleNamespace(text=valid_visual_json)
+
+    with patch.object(settings, "storage_backend", "database"), patch.object(
+        settings, "gemini_api_key", "AIzaSyTESTKEY"
+    ):
+        pid, ev_ids = _setup_product_with_images(client, tmp_path, "VIS-DBSTORE-01", count=1)
+
+        with patch("app.services.visual_intelligence_agent.genai.Client", return_value=mock_client):
+            run_res = client.post(
+                "/api/agents/runs",
+                json={"workflow_type": "visual_audit", "product_id": pid},
+            )
+            assert run_res.status_code == 202
+            run_id = run_res.json()["id"]
+
+        detail = client.get(f"/api/agents/runs/{run_id}").json()
+        assert detail["status"] == "completed"
+        assert detail["steps"][0]["status"] == "completed"
+        assert len(detail["findings"]) == 1
+        assert detail["findings"][0]["finding_type"] == "visual_match_confirmed"
+        assert detail["findings"][0]["evidence_id"] == ev_ids[0]
+        mock_client.models.generate_content.assert_called_once()
+
+        # Verify Gemini failure still returns failed step cleanly without NameError
+        mock_err = MagicMock()
+        mock_err.models.generate_content.side_effect = RuntimeError("503 SERVICE_UNAVAILABLE")
+        with patch("app.services.visual_intelligence_agent.genai.Client", return_value=mock_err):
+            err_res = client.post(
+                "/api/agents/runs",
+                json={"workflow_type": "visual_audit", "product_id": pid},
+            )
+            assert err_res.status_code == 202
+            err_detail = client.get(f"/api/agents/runs/{err_res.json()['id']}").json()
+            assert err_detail["status"] == "partial_failed"
+            assert err_detail["steps"][0]["status"] == "failed"
+
+        client.delete(f"/api/products/{pid}")
