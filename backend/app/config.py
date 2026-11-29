@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     # AI & Monitoring
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash"
+    gemini_vision_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: int = 45
     gemini_vision_timeout_seconds: int = 22
     gemini_max_retries: int = 2

@@ -343,11 +343,11 @@ def test_vision_timeout_thinking_budget_serverless_cap_and_image_optimization(sa
     with Image.open(io.BytesIO(opt_big)) as resized:
         assert max(resized.size) <= 1280
 
-    # 3. Vision extraction uses gemini_vision_timeout_seconds, thinking_budget=0, and serverless retry cap (1)
+    # 3. Vision extraction uses gemini_vision_model, gemini_vision_timeout_seconds, and serverless retry cap (1)
     mock_client = MagicMock()
     mock_client.models.generate_content.side_effect = RuntimeError("503 UNAVAILABLE")
     with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
-        with patch.object(settings, "gemini_model", "gemini-3.5-flash"):
+        with patch.object(settings, "gemini_vision_model", "gemini-3.5-flash-lite"):
             with patch.object(settings, "gemini_vision_timeout_seconds", 22):
                 with patch.object(settings, "serverless_mode", True):
                     with patch("app.services.gemini_service.genai.Client", return_value=mock_client) as client_cls:
@@ -355,7 +355,22 @@ def test_vision_timeout_thinking_budget_serverless_cap_and_image_optimization(sa
                             res = extract_evidence_attributes(20, sample_png, "image/png", "label_tag", "Test Shirt")
 
     assert res.status == "failed"
+    assert res.model == "gemini-3.5-flash-lite"
     assert mock_client.models.generate_content.call_count == 2  # 1 initial + 1 serverless retry max
+    assert mock_client.models.generate_content.call_args.kwargs["model"] == "gemini-3.5-flash-lite"
     assert client_cls.call_args.kwargs["http_options"].timeout == 22000
     gen_cfg = mock_client.models.generate_content.call_args.kwargs["config"]
-    assert gen_cfg.thinking_config.thinking_budget == 0
+    assert gen_cfg.thinking_config is None
+
+    # 4. Non-lite Flash model keeps thinking_budget=0, and 404 unsupported model fails without retries
+    mock_404 = MagicMock()
+    mock_404.models.generate_content.side_effect = RuntimeError("404 NOT_FOUND: model not supported")
+    with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+        with patch.object(settings, "gemini_vision_model", "gemini-3.5-flash"):
+            with patch("app.services.gemini_service.genai.Client", return_value=mock_404):
+                with patch("app.services.gemini_service.time.sleep") as mock_sleep:
+                    res404 = extract_evidence_attributes(21, sample_png, "image/png", "label_tag", "Test Shirt")
+    assert res404.status == "failed"
+    assert mock_404.models.generate_content.call_count == 1
+    assert mock_sleep.call_count == 0
+    assert mock_404.models.generate_content.call_args.kwargs["config"].thinking_config.thinking_budget == 0

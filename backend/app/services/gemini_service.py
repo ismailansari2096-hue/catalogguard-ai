@@ -180,7 +180,7 @@ def _sanitize_error_message(
 
 def build_flash_thinking_config(model_name: Optional[str] = None) -> Optional[types.ThinkingConfig]:
     target = (model_name or settings.gemini_model or "").lower()
-    if "flash" in target:
+    if "flash" in target and "lite" not in target:
         return types.ThinkingConfig(thinking_budget=0)
     return None
 
@@ -303,6 +303,7 @@ def extract_evidence_attributes(
             ),
         )
 
+    target_model = settings.gemini_model
     try:
         context_note = (
             f"Product context: '{product_name}'. Evidence type: '{evidence_type}'.\n"
@@ -341,14 +342,16 @@ def extract_evidence_attributes(
             )
 
         is_vision_payload = ext in {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
+        target_model = settings.gemini_vision_model if is_vision_payload else settings.gemini_model
         response = generate_gemini_content(
             contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_schema=AIExtractionResult,
                 temperature=0.1,
-                thinking_config=build_flash_thinking_config(),
+                thinking_config=build_flash_thinking_config(target_model),
             ),
+            model=target_model,
             operation="evidence extraction",
             timeout_seconds=settings.gemini_vision_timeout_seconds if is_vision_payload else None,
         )
@@ -359,7 +362,7 @@ def extract_evidence_attributes(
                 evidence_id=evidence_id,
                 status="failed",
                 provider="google-gemini",
-                model=settings.gemini_model,
+                model=target_model,
                 result=None,
                 error="Gemini returned an empty response.",
             )
@@ -371,7 +374,7 @@ def extract_evidence_attributes(
             evidence_id=evidence_id,
             status="completed",
             provider="google-gemini",
-            model=settings.gemini_model,
+            model=target_model,
             result=validated,
             error=None,
         )
@@ -383,7 +386,7 @@ def extract_evidence_attributes(
             evidence_id=evidence_id,
             status="failed",
             provider="google-gemini",
-            model=settings.gemini_model,
+            model=target_model,
             result=None,
             error=_sanitize_error_message(
                 exc, settings.gemini_api_key, operation="evidence extraction"

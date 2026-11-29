@@ -97,8 +97,9 @@ def analyze_product_images_with_gemini(
             response_mime_type="application/json",
             response_schema=VisualAnalysisResult,
             temperature=0.1,
-            thinking_config=build_flash_thinking_config(),
+            thinking_config=build_flash_thinking_config(settings.gemini_vision_model),
         ),
+        model=settings.gemini_vision_model,
         operation="visual intelligence",
         timeout_seconds=settings.gemini_vision_timeout_seconds,
     )
