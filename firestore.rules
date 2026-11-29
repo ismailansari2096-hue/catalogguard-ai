@@ -1,0 +1,131 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model — CatalogGuard AI 2.0 (Spark Plan)
+    // ===============================================================
+    //
+    // Cloud Firestore is used EXCLUSIVELY for lightweight user profiles,
+    // preferences, and account settings. All relational application data
+    // (products, evidence, audits, issues, agent runs, findings,
+    // approval history) resides in Neon PostgreSQL and MUST NOT be
+    // stored in Firestore.
+    //
+    // Collection: users
+    // Document ID: {userId} (must match Firebase Auth UID)
+    // Fields:
+    //   - uid: string (optional, immutable, must equal userId if present)
+    //   - email: string (required, valid email format, <= 255 chars)
+    //   - fullName: string (optional, <= 150 chars)
+    //   - preferences: map (optional, <= 30 entries)
+    //   - createdAt: timestamp (required, immutable on update, <= request.time)
+    //   - updatedAt: timestamp (required, >= createdAt, <= request.time)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document by path UID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Ensure uid field, if present on update, is not modified
+    function uidNotModified() {
+      return !('uid' in resource.data)
+        ? (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid)
+        : ('uid' in request.resource.data && request.resource.data.uid == resource.data.uid);
+    }
+
+    // Validate that all required fields are present
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only allowed fields (prevents schema pollution & privilege escalation)
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields have not been modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate email format and length
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 3 &&
+             email.size() <= 255 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate optional string field with length bounds
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUserProfile(data, userId) {
+      return hasOnlyAllowedFields(['uid', 'email', 'fullName', 'preferences', 'createdAt', 'updatedAt']) &&
+             hasRequiredFields(['email', 'createdAt', 'updatedAt']) &&
+             (!('uid' in data) || (data.uid is string && data.uid == userId)) &&
+             isValidEmail(data.email) &&
+             isValidOptionalString(data, 'fullName', 0, 150) &&
+             (!('preferences' in data) || (data.preferences is map && data.preferences.size() <= 30)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp &&
+             data.updatedAt >= data.createdAt;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Strict owner-only single-document read; deny collection listing to prevent user enumeration
+      allow get: if isOwner(userId);
+      allow list: if false;
+
+      // Owner-only create with strict schema, type, size, and timestamp validation
+      allow create: if isOwner(userId) &&
+                       isValidUserProfile(request.resource.data, userId) &&
+                       request.resource.data.createdAt <= request.time &&
+                       request.resource.data.updatedAt <= request.time;
+
+      // Owner-only update with full validator re-check and immutable field protection
+      allow update: if isOwner(userId) &&
+                       isValidUserProfile(request.resource.data, userId) &&
+                       areImmutableFieldsUnchanged(['createdAt']) &&
+                       uidNotModified() &&
+                       request.resource.data.updatedAt >= resource.data.updatedAt &&
+                       request.resource.data.updatedAt <= request.time;
+
+      // Owner-only delete
+      allow delete: if isOwner(userId);
+    }
+
+    // ===============================================================
+    // Default Deny All Other Paths
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

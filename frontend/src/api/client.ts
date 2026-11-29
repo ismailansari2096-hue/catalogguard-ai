@@ -24,6 +24,23 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 const TOKEN_KEY = 'cg_access_token';
+let dynamicTokenProvider: (() => Promise<string | null>) | null = null;
+
+export function setTokenProvider(provider: (() => Promise<string | null>) | null): void {
+  dynamicTokenProvider = provider;
+}
+
+async function resolveBearerToken(): Promise<string | null> {
+  if (dynamicTokenProvider) {
+    try {
+      const token = await dynamicTokenProvider();
+      if (token) return token;
+    } catch {
+      // fall through to stored token if any
+    }
+  }
+  return getAuthToken();
+}
 
 export function getAuthToken(): string | null {
   try {
@@ -46,7 +63,7 @@ export function setAuthToken(token: string | null): void {
 }
 
 async function fetchAuthenticatedBlob(path: string): Promise<{ blob: Blob; filename: string | null }> {
-  const token = getAuthToken();
+  const token = await resolveBearerToken();
   const headers = new Headers();
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
@@ -85,7 +102,7 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getAuthToken();
+  const token = await resolveBearerToken();
   const headers = new Headers(options?.headers || {});
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);

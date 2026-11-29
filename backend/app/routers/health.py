@@ -22,4 +22,5 @@ def health_check(db: Session = Depends(get_db)):
         "s3_configured": settings.s3_configured,
         "gemini_configured": settings.gemini_configured,
         "google_auth_configured": bool(settings.google_client_id.strip()),
+        "firebase_configured": settings.firebase_configured,
     }

@@ -29,6 +29,7 @@ class User(Base):
     password_hash = Column(String(255), nullable=True)
     auth_provider = Column(String(30), default="email", nullable=False)
     google_sub = Column(String(255), unique=True, index=True, nullable=True)
+    firebase_uid = Column(String(128), unique=True, index=True, nullable=True)
     avatar_url = Column(String(500), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)

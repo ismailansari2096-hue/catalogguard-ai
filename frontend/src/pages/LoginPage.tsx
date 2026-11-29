@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck, Loader2, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { isFirebaseConfigured } from '../lib/firebase';
 
 declare global {
   interface Window {
@@ -31,7 +32,7 @@ declare global {
 const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
 
 export const LoginPage: React.FC = () => {
-  const { login, register, googleLogin } = useAuth();
+  const { login, register, googleLogin, firebaseGoogleLogin } = useAuth();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -185,9 +186,34 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
 
-          {/* Google Identity Services Sign-In */}
+          {/* Google Sign-In (Firebase Popup or Google Identity Services) */}
           <div className="mb-5">
-            {GOOGLE_CLIENT_ID ? (
+            {isFirebaseConfigured ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  setError(null);
+                  setSubmitting(true);
+                  try {
+                    await firebaseGoogleLogin();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Google authentication failed');
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+                className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-60 transition-colors"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+            ) : GOOGLE_CLIENT_ID ? (
               <div className="relative flex flex-col items-center">
                 <div
                   ref={googleButtonRef}

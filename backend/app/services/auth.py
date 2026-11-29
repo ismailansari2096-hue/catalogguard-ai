@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.models import User
+from app.services.firebase_auth import resolve_or_create_firebase_user, verify_firebase_id_token
 
 PBKDF2_ITERATIONS = 600_000
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -76,6 +77,19 @@ def get_current_user(
             detail="Authentication required.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    try:
+        header = jwt.get_unverified_header(raw_token)
+    except jwt.PyJWTError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+    if header.get("alg") == "RS256":
+        decoded = verify_firebase_id_token(raw_token)
+        return resolve_or_create_firebase_user(db, decoded)
 
     payload = decode_access_token(raw_token)
     sub = payload.get("sub")

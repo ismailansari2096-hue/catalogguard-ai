@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 720  # 12 hours
     google_client_id: str = ""
+    firebase_project_id: str = ""
+    firebase_service_account_json: str = ""
+    firebase_service_account_path: str = ""
 
     # AI & Monitoring
     gemini_api_key: str = ""
@@ -103,6 +106,14 @@ class Settings(BaseSettings):
     def gemini_configured(self) -> bool:
         key = (self.gemini_api_key or "").strip()
         return bool(key) and key != "your_gemini_api_key_here"
+
+    @property
+    def firebase_configured(self) -> bool:
+        return bool(
+            (self.firebase_project_id or "").strip()
+            or (self.firebase_service_account_json or "").strip()
+            or (self.firebase_service_account_path or "").strip()
+        )
 
     def validate_production_persistence(self) -> None:
         if (self.app_env or "").strip().lower() != "production":
