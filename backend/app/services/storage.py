@@ -1,9 +1,6 @@
 import uuid
 from pathlib import Path
 from typing import Optional, Tuple
-import boto3
-from botocore.config import Config as BotoConfig
-from botocore.exceptions import ClientError
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 from app.config import settings
@@ -46,6 +43,9 @@ async def _read_upload_bounded(file: UploadFile, max_bytes: int, empty_msg: str,
 
 
 def _s3_client():
+    import boto3
+    from botocore.config import Config as BotoConfig
+
     kwargs = {
         "aws_access_key_id": settings.s3_access_key_id.strip(),
         "aws_secret_access_key": settings.s3_secret_access_key.strip(),
@@ -181,6 +181,8 @@ def read_evidence_bytes(
         return bytes(row.content)
 
     if settings.s3_configured:
+        from botocore.exceptions import ClientError
+
         s3 = _s3_client()
         try:
             obj = s3.get_object(Bucket=settings.s3_bucket.strip(), Key=f"evidence/{safe_name}")
@@ -316,6 +318,8 @@ def read_audit_csv_bytes(
         return bytes(row.content)
 
     if settings.s3_configured:
+        from botocore.exceptions import ClientError
+
         try:
             obj = _s3_client().get_object(
                 Bucket=settings.s3_bucket.strip(),

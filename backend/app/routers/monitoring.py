@@ -6,7 +6,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import AgentFinding, AgentRun, Product, User
 from app.schemas import AgentFindingOut, AgentRunCreateRequest, AgentRunOut
-from app.services.agent_orchestrator import create_agent_run, execute_agent_run
+from app.services.agent_orchestrator import create_agent_run, dispatch_agent_run
 from app.services.auth import get_current_user
 from app.services.rate_limit import enforce_rate_limit
 
@@ -33,7 +33,7 @@ def start_monitoring_run(
     )
     run, already_existed = create_agent_run(db, req, owner_id=current_user.id)
     if not already_existed:
-        background_tasks.add_task(execute_agent_run, run.id)
+        run = dispatch_agent_run(db, run, background_tasks=background_tasks)
     return run
 
 

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import AuditIssue, ListingAudit, Product, User
 from app.schemas import AgentRunCreateRequest, AgentRunOut
-from app.services.agent_orchestrator import create_agent_run, execute_agent_run
+from app.services.agent_orchestrator import create_agent_run, dispatch_agent_run
 from app.services.auth import get_current_user
 from app.services.catalog_risk_intelligence import (
     compute_catalog_risk_summary,
@@ -36,7 +36,7 @@ def analyze_catalog_risk(
     )
     run, already_existed = create_agent_run(db, req, owner_id=current_user.id)
     if not already_existed:
-        background_tasks.add_task(execute_agent_run, run.id)
+        run = dispatch_agent_run(db, run, background_tasks=background_tasks)
     return run
 
 

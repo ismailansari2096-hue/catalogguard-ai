@@ -1,6 +1,7 @@
 from pathlib import Path
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.pool import NullPool
 from app.config import settings
 
 
@@ -27,6 +28,13 @@ if db_url.startswith("sqlite"):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+elif settings.is_serverless:
+    engine = create_engine(
+        db_url,
+        poolclass=NullPool,
+        pool_pre_ping=True,
+        future=True,
+    )
 else:
     engine = create_engine(
         db_url,

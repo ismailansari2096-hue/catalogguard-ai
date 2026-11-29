@@ -1,8 +1,9 @@
 import time
 from datetime import datetime, timezone
 from typing import Callable, Optional
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from sqlalchemy.orm import Session
+from app.config import settings
 from app.database import SessionLocal
 from app.models import ActivityLog, AgentFinding, AgentRun, AgentStepLog, ListingAudit, Product
 from app.schemas import AgentRunCreateRequest
@@ -76,6 +77,29 @@ def create_agent_run(
     db.commit()
     db.refresh(run)
     return run, False
+
+
+def dispatch_agent_run(
+    db: Session,
+    run: AgentRun,
+    background_tasks: Optional[BackgroundTasks] = None,
+    target_marketplace: str = "marketplace_a",
+) -> AgentRun:
+    """
+    Executes an AgentRun synchronously in serverless mode (e.g. Vercel) so work
+    never gets dropped after HTTP response, or via BackgroundTasks in Uvicorn/Docker.
+    """
+    if settings.is_serverless or background_tasks is None:
+        execute_agent_run(run.id, target_marketplace=target_marketplace)
+        db.refresh(run)
+        return run
+
+    background_tasks.add_task(
+        execute_agent_run,
+        run.id,
+        target_marketplace=target_marketplace,
+    )
+    return run
 
 
 def execute_agent_run(

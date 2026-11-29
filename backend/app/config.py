@@ -1,3 +1,4 @@
+import os
 import secrets
 from pathlib import Path
 from typing import List
@@ -42,10 +43,11 @@ class Settings(BaseSettings):
 
     # AI & Monitoring
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.5-flash"
     gemini_timeout_seconds: int = 45
     gemini_max_retries: int = 2
     monitoring_sla_hours: int = 24
+    serverless_mode: bool = False
 
     @field_validator("gemini_timeout_seconds")
     @classmethod
@@ -106,6 +108,14 @@ class Settings(BaseSettings):
     def gemini_configured(self) -> bool:
         key = (self.gemini_api_key or "").strip()
         return bool(key) and key != "your_gemini_api_key_here"
+
+    @property
+    def is_serverless(self) -> bool:
+        return bool(
+            self.serverless_mode
+            or os.getenv("VERCEL")
+            or os.getenv("AWS_LAMBDA_FUNCTION_NAME")
+        )
 
     @property
     def firebase_configured(self) -> bool:

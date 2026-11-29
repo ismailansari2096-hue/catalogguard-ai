@@ -20,7 +20,7 @@ from app.schemas import (
     AgentRunOut,
     ApprovalHistoryOut,
 )
-from app.services.agent_orchestrator import create_agent_run, execute_agent_run
+from app.services.agent_orchestrator import create_agent_run, dispatch_agent_run
 from app.services.auth import get_current_user
 from app.services.rate_limit import enforce_rate_limit
 
@@ -37,9 +37,10 @@ def start_agent_run(
     enforce_rate_limit(f"agent_run:{current_user.id}", max_calls=30, window_seconds=60)
     run, already_existed = create_agent_run(db, payload, owner_id=current_user.id)
     if not already_existed:
-        background_tasks.add_task(
-            execute_agent_run,
-            run.id,
+        run = dispatch_agent_run(
+            db,
+            run,
+            background_tasks=background_tasks,
             target_marketplace=payload.target_marketplace or "marketplace_a",
         )
     return run
