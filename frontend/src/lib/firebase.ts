@@ -38,12 +38,14 @@ export interface UserPreferences {
   compactView?: boolean;
 }
 
+const syncedUids = new Set<string>();
+
 export async function syncFirestoreUserProfile(
   uid: string,
   email: string,
   fullName: string
 ): Promise<void> {
-  if (!firestoreDb || !uid) return;
+  if (!firestoreDb || !uid || syncedUids.has(uid)) return;
   try {
     const ref = doc(firestoreDb, 'users', uid);
     const snap = await getDoc(ref);
@@ -68,6 +70,7 @@ export async function syncFirestoreUserProfile(
         { merge: true }
       );
     }
+    syncedUids.add(uid);
   } catch {
     // Firestore profile sync is lightweight and non-blocking for relational workflows
   }

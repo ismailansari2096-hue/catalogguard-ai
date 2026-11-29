@@ -1,19 +1,26 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
+from app.config import settings
 from app.database import get_db
 from app.models import ActivityLog, Evidence, Product, ProductAttribute, User
-from app.schemas import AIExtractionResponse
+from app.schemas import AIExtractionResponse, AIExtractionResult
 from app.services.auth import get_current_user
-from app.services.gemini_service import extract_evidence_attributes
+from app.services.gemini_service import extract_evidence_attributes, get_ai_usage_summary
 from app.services.rate_limit import enforce_rate_limit
 from app.services.storage import read_evidence_bytes
 
 router = APIRouter(prefix="/api", tags=["ai"])
 
 
+@router.get("/ai/usage")
+def read_ai_usage(current_user: User = Depends(get_current_user)):
+    return get_ai_usage_summary()
+
+
 @router.post("/evidence/{evidence_id}/extract", response_model=AIExtractionResponse)
 def run_ai_extraction(
     evidence_id: int,
+    force: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -29,6 +36,18 @@ def run_ai_extraction(
     )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent product not found.")
+
+    # Reuse already-completed extraction to avoid duplicate Gemini API calls/tokens
+    if not force and evidence.ai_extraction_status == "completed" and evidence.ai_extracted_json:
+        is_vision = (evidence.mime_type or "").lower().startswith("image/") or (evidence.original_filename or "").lower().endswith(".pdf")
+        return AIExtractionResponse(
+            evidence_id=evidence.id,
+            status="completed",
+            provider="google-gemini",
+            model=settings.gemini_vision_model if is_vision else settings.gemini_model,
+            result=AIExtractionResult.model_validate(evidence.ai_extracted_json),
+            error=None,
+        )
 
     file_bytes = read_evidence_bytes(evidence.stored_filename, db=db, owner_id=current_user.id)
     extraction = extract_evidence_attributes(

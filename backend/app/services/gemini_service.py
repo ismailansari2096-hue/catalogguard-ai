@@ -1,11 +1,14 @@
+import hashlib
 import io
 import json
 import logging
 import random
 import re
 import time
+from collections import OrderedDict, defaultdict
 from pathlib import Path
-from typing import Any, Optional, Tuple
+from threading import Lock
+from typing import Any, Dict, Optional, Tuple
 from fastapi import HTTPException
 from google import genai
 from google.genai import types
@@ -18,20 +21,152 @@ logger = logging.getLogger("catalogguard.gemini")
 _MAX_BACKOFF_SECONDS = 8.0
 _MAX_RETRY_AFTER_SECONDS = 15.0
 _MAX_ALLOWED_RETRIES = 2
+_CACHE_TTL_SECONDS = 900.0
+_CACHE_MAX_ENTRIES = 64
+_QUOTA_COOLDOWN_SECONDS = 300.0
+
+_STATE_LOCK = Lock()
+_RESPONSE_CACHE: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()
+_QUOTA_COOLDOWN_UNTIL: Dict[str, float] = {}
+_USAGE_STATS: Dict[str, Any] = {
+    "calls_total": 0,
+    "calls_succeeded": 0,
+    "calls_failed": 0,
+    "cache_hits": 0,
+    "quota_skips": 0,
+    "prompt_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0,
+    "total_latency_ms": 0.0,
+    "by_operation": defaultdict(lambda: {"calls": 0, "succeeded": 0, "failed": 0, "tokens": 0}),
+    "by_model": defaultdict(lambda: {"calls": 0, "succeeded": 0, "failed": 0, "tokens": 0}),
+}
 
 EXTRACTION_PROMPT = """
-You are CatalogGuard AI's product evidence extraction engine.
-Analyze the provided product evidence (product photo, label/tag, supplier spec, invoice, or certificate).
-Extract ONLY factual attributes visibly or explicitly present in the evidence.
-Do NOT guess or invent attributes that are not supported by the evidence.
-
-Return a JSON object matching the schema with:
-- summary: concise 1-2 sentence description of what this evidence shows.
-- extracted_attributes: list of {attribute_name, value, confidence (0.0-1.0), evidence_excerpt}.
-  Use canonical attribute_name values when applicable: brand, color, material, dimensions, weight, country_of_origin, care_instructions, certification, model_number.
-- detected_claims: list of marketing or compliance claims visible (e.g., "Organic", "Pure Silk", "Waterproof", "ISO Certified").
-- warnings: any legibility issues, cropped labels, or ambiguities.
+Extract ONLY factual product attributes visibly or explicitly present in this evidence.
+Do NOT invent unsupported attributes.
+Return JSON:
+- summary: 1-2 sentence factual summary.
+- extracted_attributes: [{attribute_name, value, confidence (0.0-1.0), evidence_excerpt}] (use canonical names when applicable: brand, color, material, dimensions, weight, country_of_origin, care_instructions, certification, model_number).
+- detected_claims: visible marketing/compliance claims (e.g., "Organic", "Pure Silk", "Waterproof").
+- warnings: legibility or cropping issues.
 """.strip()
+
+
+def reset_gemini_runtime_state() -> None:
+    """Clears in-memory cache, quota cooldowns, and usage counters (for tests)."""
+    with _STATE_LOCK:
+        _RESPONSE_CACHE.clear()
+        _QUOTA_COOLDOWN_UNTIL.clear()
+        _USAGE_STATS.update(
+            {
+                "calls_total": 0,
+                "calls_succeeded": 0,
+                "calls_failed": 0,
+                "cache_hits": 0,
+                "quota_skips": 0,
+                "prompt_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "total_latency_ms": 0.0,
+            }
+        )
+        _USAGE_STATS["by_operation"].clear()
+        _USAGE_STATS["by_model"].clear()
+
+
+def get_ai_usage_summary() -> Dict[str, Any]:
+    with _STATE_LOCK:
+        total = _USAGE_STATS["calls_total"]
+        avg_ms = round(_USAGE_STATS["total_latency_ms"] / total, 1) if total else 0.0
+        now = time.monotonic()
+        active_cooldowns = {
+            m: round(until - now, 1)
+            for m, until in _QUOTA_COOLDOWN_UNTIL.items()
+            if until > now
+        }
+        return {
+            "calls_total": total,
+            "calls_succeeded": _USAGE_STATS["calls_succeeded"],
+            "calls_failed": _USAGE_STATS["calls_failed"],
+            "cache_hits": _USAGE_STATS["cache_hits"],
+            "quota_skips": _USAGE_STATS["quota_skips"],
+            "prompt_tokens": _USAGE_STATS["prompt_tokens"],
+            "output_tokens": _USAGE_STATS["output_tokens"],
+            "total_tokens": _USAGE_STATS["total_tokens"],
+            "avg_latency_ms": avg_ms,
+            "active_quota_cooldowns_sec": active_cooldowns,
+            "by_operation": {k: dict(v) for k, v in _USAGE_STATS["by_operation"].items()},
+            "by_model": {k: dict(v) for k, v in _USAGE_STATS["by_model"].items()},
+        }
+
+
+def _hash_contents(target_model: str, operation: str, contents: Any) -> str:
+    h = hashlib.sha256()
+    h.update(f"{target_model}|{operation}|".encode("utf-8"))
+    items = contents if isinstance(contents, (list, tuple)) else [contents]
+    for item in items:
+        if isinstance(item, str):
+            h.update(item.encode("utf-8", errors="ignore"))
+        elif isinstance(item, bytes):
+            h.update(item)
+        else:
+            inline = getattr(item, "inline_data", None)
+            data = getattr(inline, "data", None) if inline is not None else None
+            if isinstance(data, (bytes, bytearray)):
+                h.update(bytes(data))
+            else:
+                h.update(repr(item).encode("utf-8", errors="ignore"))
+    return h.hexdigest()
+
+
+def get_cached_gemini_result(cache_key: str) -> Optional[Any]:
+    now = time.monotonic()
+    with _STATE_LOCK:
+        entry = _RESPONSE_CACHE.get(cache_key)
+        if not entry:
+            return None
+        expires_at, value = entry
+        if expires_at <= now:
+            _RESPONSE_CACHE.pop(cache_key, None)
+            return None
+        _RESPONSE_CACHE.move_to_end(cache_key)
+        _USAGE_STATS["cache_hits"] += 1
+        return value
+
+
+def set_cached_gemini_result(cache_key: str, value: Any) -> None:
+    expires_at = time.monotonic() + _CACHE_TTL_SECONDS
+    with _STATE_LOCK:
+        _RESPONSE_CACHE[cache_key] = (expires_at, value)
+        _RESPONSE_CACHE.move_to_end(cache_key)
+        while len(_RESPONSE_CACHE) > _CACHE_MAX_ENTRIES:
+            _RESPONSE_CACHE.popitem(last=False)
+
+
+def _record_usage(operation: str, model: str, succeeded: bool, latency_ms: float, response: Any = None) -> None:
+    um = getattr(response, "usage_metadata", None) if response is not None else None
+    p_tok = int(getattr(um, "prompt_token_count", 0) or 0)
+    o_tok = int(getattr(um, "candidates_token_count", 0) or 0)
+    t_tok = int(getattr(um, "total_token_count", 0) or (p_tok + o_tok))
+    with _STATE_LOCK:
+        _USAGE_STATS["calls_total"] += 1
+        if succeeded:
+            _USAGE_STATS["calls_succeeded"] += 1
+        else:
+            _USAGE_STATS["calls_failed"] += 1
+        _USAGE_STATS["prompt_tokens"] += p_tok
+        _USAGE_STATS["output_tokens"] += o_tok
+        _USAGE_STATS["total_tokens"] += t_tok
+        _USAGE_STATS["total_latency_ms"] += latency_ms
+        op_bucket = _USAGE_STATS["by_operation"][operation]
+        op_bucket["calls"] += 1
+        op_bucket["succeeded" if succeeded else "failed"] += 1
+        op_bucket["tokens"] += t_tok
+        m_bucket = _USAGE_STATS["by_model"][model]
+        m_bucket["calls"] += 1
+        m_bucket["succeeded" if succeeded else "failed"] += 1
+        m_bucket["tokens"] += t_tok
 
 
 def _redact_api_key(raw: str, api_key: str) -> str:
@@ -240,6 +375,15 @@ def generate_gemini_content(
         max_retries = min(max_retries, 1)
     target_model = model or settings.gemini_model
 
+    now = time.monotonic()
+    with _STATE_LOCK:
+        cooldown_until = _QUOTA_COOLDOWN_UNTIL.get(target_model, 0.0)
+        if cooldown_until > now:
+            _USAGE_STATS["quota_skips"] += 1
+            raise RuntimeError(
+                "429 RESOURCE_EXHAUSTED: You exceeded your current quota (cooldown active)."
+            )
+
     client = genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(timeout=timeout_ms),
@@ -247,14 +391,23 @@ def generate_gemini_content(
 
     timeout_retries_used = 0
     for attempt in range(max_retries + 1):
+        t0 = time.perf_counter()
         try:
-            return client.models.generate_content(
+            resp = client.models.generate_content(
                 model=target_model,
                 contents=contents,
                 config=config,
             )
+            _record_usage(operation, target_model, True, (time.perf_counter() - t0) * 1000.0, resp)
+            return resp
         except Exception as exc:
+            _record_usage(operation, target_model, False, (time.perf_counter() - t0) * 1000.0)
             category, retryable = _classify_gemini_error(exc, api_key)
+
+            if category == "quota_exhausted":
+                with _STATE_LOCK:
+                    _QUOTA_COOLDOWN_UNTIL[target_model] = time.monotonic() + _QUOTA_COOLDOWN_SECONDS
+                raise
 
             if not retryable or attempt >= max_retries:
                 raise
@@ -343,12 +496,25 @@ def extract_evidence_attributes(
 
         is_vision_payload = ext in {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
         target_model = settings.gemini_vision_model if is_vision_payload else settings.gemini_model
+        cache_key = _hash_contents(target_model, "evidence_extraction", contents)
+        cached = get_cached_gemini_result(cache_key)
+        if isinstance(cached, AIExtractionResult):
+            return AIExtractionResponse(
+                evidence_id=evidence_id,
+                status="completed",
+                provider="google-gemini",
+                model=target_model,
+                result=cached,
+                error=None,
+            )
+
         response = generate_gemini_content(
             contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_schema=AIExtractionResult,
                 temperature=0.1,
+                max_output_tokens=512,
                 thinking_config=build_flash_thinking_config(target_model),
             ),
             model=target_model,
@@ -369,6 +535,7 @@ def extract_evidence_attributes(
 
         parsed_dict = json.loads(raw_text)
         validated = AIExtractionResult.model_validate(parsed_dict)
+        set_cached_gemini_result(cache_key, validated)
 
         return AIExtractionResponse(
             evidence_id=evidence_id,

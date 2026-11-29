@@ -131,6 +131,7 @@ Confirmed Product Master Facts:
             response_mime_type="application/json",
             response_schema=ListingOptimizationResult,
             temperature=0.2,
+            max_output_tokens=768,
             thinking_config=build_flash_thinking_config(),
         ),
         operation="listing optimization",

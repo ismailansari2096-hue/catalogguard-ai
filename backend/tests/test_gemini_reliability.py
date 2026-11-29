@@ -15,7 +15,18 @@ os.environ["GEMINI_API_KEY"] = ""
 from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.schemas import AIExtractionResult  # noqa: E402
-from app.services.gemini_service import extract_evidence_attributes  # noqa: E402
+from app.services.gemini_service import (  # noqa: E402
+    extract_evidence_attributes,
+    get_ai_usage_summary,
+    reset_gemini_runtime_state,
+)
+
+
+@pytest.fixture(autouse=True)
+def _reset_gemini_state():
+    reset_gemini_runtime_state()
+    yield
+    reset_gemini_runtime_state()
 
 
 @pytest.fixture()
@@ -374,3 +385,40 @@ def test_vision_timeout_thinking_budget_serverless_cap_and_image_optimization(sa
     assert mock_404.models.generate_content.call_count == 1
     assert mock_sleep.call_count == 0
     assert mock_404.models.generate_content.call_args.kwargs["config"].thinking_config.thinking_budget == 0
+
+
+def test_quota_cooldown_skips_repeat_calls_and_cache_reuses_extraction(sample_png: Path):
+    # 1. Exhausted quota activates cooldown so second call makes 0 provider requests
+    mock_quota = MagicMock()
+    mock_quota.models.generate_content.side_effect = RuntimeError(
+        "429 RESOURCE_EXHAUSTED: You exceeded your current quota"
+    )
+    with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+        with patch.object(settings, "gemini_vision_model", "gemini-3.5-flash-lite"):
+            with patch("app.services.gemini_service.genai.Client", return_value=mock_quota):
+                r1 = extract_evidence_attributes(30, sample_png, "image/png", "label_tag", "Cooldown Shirt")
+                r2 = extract_evidence_attributes(30, sample_png, "image/png", "label_tag", "Cooldown Shirt")
+    assert r1.status == "failed"
+    assert r2.status == "failed"
+    assert mock_quota.models.generate_content.call_count == 1
+    usage = get_ai_usage_summary()
+    assert usage["quota_skips"] == 1
+
+    # 2. Successful extraction caches result for identical input (0 extra provider calls)
+    reset_gemini_runtime_state()
+    valid_json = AIExtractionResult(summary="Cached Navy Shirt.", extracted_attributes=[], detected_claims=[], warnings=[]).model_dump_json()
+    mock_ok = MagicMock()
+    mock_ok.models.generate_content.return_value = SimpleNamespace(
+        text=valid_json,
+        usage_metadata=SimpleNamespace(prompt_token_count=40, candidates_token_count=20, total_token_count=60),
+    )
+    with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+        with patch.object(settings, "gemini_vision_model", "gemini-3.5-flash-lite"):
+            with patch("app.services.gemini_service.genai.Client", return_value=mock_ok):
+                c1 = extract_evidence_attributes(31, sample_png, "image/png", "label_tag", "Cached Shirt")
+                c2 = extract_evidence_attributes(31, sample_png, "image/png", "label_tag", "Cached Shirt")
+    assert c1.status == "completed" and c2.status == "completed"
+    assert mock_ok.models.generate_content.call_count == 1
+    usage2 = get_ai_usage_summary()
+    assert usage2["cache_hits"] == 1
+    assert usage2["total_tokens"] == 60
