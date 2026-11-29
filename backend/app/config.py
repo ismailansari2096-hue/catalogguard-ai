@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash"
     gemini_timeout_seconds: int = 45
+    gemini_vision_timeout_seconds: int = 22
     gemini_max_retries: int = 2
     monitoring_sla_hours: int = 24
     serverless_mode: bool = False
@@ -54,6 +55,13 @@ class Settings(BaseSettings):
     def _validate_gemini_timeout_seconds(cls, value: int) -> int:
         if value < 1 or value > 300:
             raise ValueError("GEMINI_TIMEOUT_SECONDS must be between 1 and 300.")
+        return value
+
+    @field_validator("gemini_vision_timeout_seconds")
+    @classmethod
+    def _validate_gemini_vision_timeout_seconds(cls, value: int) -> int:
+        if value < 1 or value > 120:
+            raise ValueError("GEMINI_VISION_TIMEOUT_SECONDS must be between 1 and 120.")
         return value
 
     @field_validator("gemini_max_retries")

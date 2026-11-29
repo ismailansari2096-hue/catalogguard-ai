@@ -231,7 +231,9 @@ def test_401_403_400_and_invalid_key_fail_immediately(sample_png: Path):
         assert mock_sleep.call_count == 0
 
 
-def test_max_retry_count_and_timeout_config_enforced(sample_png: Path):
+def test_max_retry_count_and_timeout_config_enforced(tmp_path: Path):
+    txt_file = tmp_path / "spec.txt"
+    txt_file.write_text("Material: 100% Cotton", encoding="utf-8")
     mock_client = MagicMock()
     mock_client.models.generate_content.side_effect = RuntimeError("503 UNAVAILABLE")
     with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
@@ -239,7 +241,7 @@ def test_max_retry_count_and_timeout_config_enforced(sample_png: Path):
             with patch.object(settings, "gemini_max_retries", 2):
                 with patch("app.services.gemini_service.genai.Client", return_value=mock_client) as client_cls:
                     with patch("app.services.gemini_service.time.sleep") as mock_sleep:
-                        res = extract_evidence_attributes(15, sample_png, "image/png", "label_tag", "Test Shirt")
+                        res = extract_evidence_attributes(15, txt_file, "text/plain", "supplier_spec", "Test Shirt")
 
     assert res.status == "failed"
     assert res.result is None
@@ -320,3 +322,40 @@ def test_503_with_4000_digits_not_misclassified_as_400():
     )
     assert category == "provider_unavailable"
     assert retryable is True
+
+
+def test_vision_timeout_thinking_budget_serverless_cap_and_image_optimization(sample_png: Path):
+    import io
+    from PIL import Image
+    from app.services.gemini_service import optimize_image_for_gemini
+
+    # 1. Small image preserved unchanged
+    small_bytes = sample_png.read_bytes()
+    opt_small, mime_small = optimize_image_for_gemini(small_bytes, "image/png")
+    assert opt_small == small_bytes
+    assert mime_small == "image/png"
+
+    # 2. Oversized image downscaled to <=1280px JPEG
+    big_buf = io.BytesIO()
+    Image.new("RGB", (2400, 1600), "navy").save(big_buf, format="PNG")
+    opt_big, mime_big = optimize_image_for_gemini(big_buf.getvalue(), "image/png")
+    assert mime_big == "image/jpeg"
+    with Image.open(io.BytesIO(opt_big)) as resized:
+        assert max(resized.size) <= 1280
+
+    # 3. Vision extraction uses gemini_vision_timeout_seconds, thinking_budget=0, and serverless retry cap (1)
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = RuntimeError("503 UNAVAILABLE")
+    with patch.object(settings, "gemini_api_key", "AIzaSyTESTKEY"):
+        with patch.object(settings, "gemini_model", "gemini-3.5-flash"):
+            with patch.object(settings, "gemini_vision_timeout_seconds", 22):
+                with patch.object(settings, "serverless_mode", True):
+                    with patch("app.services.gemini_service.genai.Client", return_value=mock_client) as client_cls:
+                        with patch("app.services.gemini_service.time.sleep"):
+                            res = extract_evidence_attributes(20, sample_png, "image/png", "label_tag", "Test Shirt")
+
+    assert res.status == "failed"
+    assert mock_client.models.generate_content.call_count == 2  # 1 initial + 1 serverless retry max
+    assert client_cls.call_args.kwargs["http_options"].timeout == 22000
+    gen_cfg = mock_client.models.generate_content.call_args.kwargs["config"]
+    assert gen_cfg.thinking_config.thinking_budget == 0

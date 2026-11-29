@@ -7,7 +7,12 @@ from app.config import settings
 from app.models import AuditIssue, Evidence, Product
 from app.schemas import VisualAnalysisResult
 from app.services.agent_workflows import AgentFindingDraft, AgentStepResult, _target_products
-from app.services.gemini_service import _sanitize_error_message, generate_gemini_content
+from app.services.gemini_service import (
+    _sanitize_error_message,
+    build_flash_thinking_config,
+    generate_gemini_content,
+    optimize_image_for_gemini,
+)
 from app.services.storage import read_evidence_bytes
 
 logger = logging.getLogger("catalogguard.visual_agent")
@@ -80,10 +85,11 @@ def analyze_product_images_with_gemini(
         mime = ev.mime_type if (ev.mime_type or "").startswith("image/") else "image/png"
         if mime == "image/jpg":
             mime = "image/jpeg"
+        opt_bytes, opt_mime = optimize_image_for_gemini(img_bytes, mime)
         contents.append(
             f"[Image Evidence ID={ev.id}, Filename='{ev.original_filename}', Role='{ev.evidence_type}']"
         )
-        contents.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
+        contents.append(types.Part.from_bytes(data=opt_bytes, mime_type=opt_mime))
 
     response = generate_gemini_content(
         contents=contents,
@@ -91,8 +97,10 @@ def analyze_product_images_with_gemini(
             response_mime_type="application/json",
             response_schema=VisualAnalysisResult,
             temperature=0.1,
+            thinking_config=build_flash_thinking_config(),
         ),
         operation="visual intelligence",
+        timeout_seconds=settings.gemini_vision_timeout_seconds,
     )
     raw_text = (response.text or "").strip()
     if not raw_text:

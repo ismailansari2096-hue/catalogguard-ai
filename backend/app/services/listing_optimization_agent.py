@@ -10,7 +10,11 @@ from app.schemas import ListingOptimizationResult
 from app.services.agent_workflows import AgentFindingDraft, AgentStepResult, _target_products
 from app.services.claim_detector import CLAIM_RULES
 from app.services.csv_templates import get_template
-from app.services.gemini_service import _sanitize_error_message, generate_gemini_content
+from app.services.gemini_service import (
+    _sanitize_error_message,
+    build_flash_thinking_config,
+    generate_gemini_content,
+)
 
 logger = logging.getLogger("catalogguard.optimization_agent")
 
@@ -127,6 +131,7 @@ Confirmed Product Master Facts:
             response_mime_type="application/json",
             response_schema=ListingOptimizationResult,
             temperature=0.2,
+            thinking_config=build_flash_thinking_config(),
         ),
         operation="listing optimization",
     )

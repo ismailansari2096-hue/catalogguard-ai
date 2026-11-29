@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import random
@@ -8,6 +9,7 @@ from typing import Any, Optional, Tuple
 from fastapi import HTTPException
 from google import genai
 from google.genai import types
+from PIL import Image
 from app.config import settings
 from app.schemas import AIExtractionResponse, AIExtractionResult
 
@@ -176,19 +178,66 @@ def _sanitize_error_message(
     return f"Gemini {operation} error ({type(exc).__name__}): {raw[:300]}"
 
 
+def build_flash_thinking_config(model_name: Optional[str] = None) -> Optional[types.ThinkingConfig]:
+    target = (model_name or settings.gemini_model or "").lower()
+    if "flash" in target:
+        return types.ThinkingConfig(thinking_budget=0)
+    return None
+
+
+def optimize_image_for_gemini(
+    raw_bytes: bytes,
+    mime_type: str,
+    max_dim: int = 1280,
+    max_raw_bytes: int = 750_000,
+) -> Tuple[bytes, str]:
+    """
+    Downscales oversized product images to keep serverless Vision payloads fast
+    while preserving crisp label legibility. Small images are passed unchanged.
+    """
+    if not raw_bytes:
+        return raw_bytes, mime_type
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            w, h = img.size
+            needs_resize = max(w, h) > max_dim
+            needs_compress = len(raw_bytes) > max_raw_bytes
+            if not needs_resize and not needs_compress:
+                return raw_bytes, mime_type
+            if needs_resize:
+                img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            out = io.BytesIO()
+            img.save(out, format="JPEG", quality=85, optimize=True)
+            optimized = out.getvalue()
+            if len(optimized) < len(raw_bytes) or needs_resize:
+                return optimized, "image/jpeg"
+    except Exception:
+        pass
+    return raw_bytes, mime_type
+
+
 def generate_gemini_content(
     contents: Any,
     config: types.GenerateContentConfig,
     model: Optional[str] = None,
     operation: str = "evidence extraction",
+    timeout_seconds: Optional[int] = None,
+    max_retries_override: Optional[int] = None,
 ):
     """
     Shared Gemini API caller enforcing centralized timeout, bounded retries with
     exponential backoff + jitter, Retry-After support, and fail-fast rules.
     """
     api_key = settings.gemini_api_key.strip()
-    timeout_ms = settings.gemini_timeout_seconds * 1000
+    effective_timeout = timeout_seconds if timeout_seconds is not None else settings.gemini_timeout_seconds
+    timeout_ms = effective_timeout * 1000
     max_retries = min(settings.gemini_max_retries, _MAX_ALLOWED_RETRIES)
+    if max_retries_override is not None:
+        max_retries = min(max_retries, max(0, max_retries_override))
+    if settings.is_serverless:
+        max_retries = min(max_retries, 1)
     target_model = model or settings.gemini_model
 
     client = genai.Client(
@@ -272,7 +321,8 @@ def extract_evidence_attributes(
             img_mime = mime_type if mime_type.startswith("image/") else f"image/{ext.lstrip('.')}"
             if img_mime == "image/jpg":
                 img_mime = "image/jpeg"
-            contents.append(types.Part.from_bytes(data=raw_bytes, mime_type=img_mime))
+            opt_bytes, opt_mime = optimize_image_for_gemini(raw_bytes, img_mime)
+            contents.append(types.Part.from_bytes(data=opt_bytes, mime_type=opt_mime))
         elif ext == ".pdf":
             contents.append(
                 types.Part.from_bytes(data=raw_bytes, mime_type="application/pdf")
@@ -290,14 +340,17 @@ def extract_evidence_attributes(
                 error=f"Unsupported file type '{ext}' for Gemini extraction.",
             )
 
+        is_vision_payload = ext in {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
         response = generate_gemini_content(
             contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_schema=AIExtractionResult,
                 temperature=0.1,
+                thinking_config=build_flash_thinking_config(),
             ),
             operation="evidence extraction",
+            timeout_seconds=settings.gemini_vision_timeout_seconds if is_vision_payload else None,
         )
 
         raw_text = (response.text or "").strip()
