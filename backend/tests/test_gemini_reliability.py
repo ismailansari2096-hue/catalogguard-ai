@@ -309,3 +309,14 @@ def test_config_validates_positive_gemini_limits():
         Settings(gemini_timeout_seconds=0)
     with pytest.raises(ValidationError):
         Settings(gemini_max_retries=0)
+
+
+def test_503_with_4000_digits_not_misclassified_as_400():
+    from app.services.gemini_service import _classify_gemini_error
+
+    category, retryable = _classify_gemini_error(
+        RuntimeError("503 UNAVAILABLE upstream port 4000"),
+        "AIzaSyTESTKEY",
+    )
+    assert category == "provider_unavailable"
+    assert retryable is True

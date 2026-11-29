@@ -168,13 +168,18 @@ export const AuditDetailPage: React.FC = () => {
             <Bot className="w-4 h-4" />
             Run Intelligent Audit
           </button>
-          <a
-            href={api.exportAuditUrl(audit.id)}
+          <button
+            type="button"
+            onClick={() =>
+              api
+                .downloadAuditExport(audit.id, `${audit.original_filename.replace(/\.csv$/i, '')}_corrected.csv`)
+                .catch((err) => setError(err instanceof Error ? err.message : 'Failed to export CSV.'))
+            }
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-brand-600 text-sm font-medium text-white hover:bg-brand-700"
           >
             <Download className="w-4 h-4" />
             Export Corrected CSV
-          </a>
+          </button>
         </div>
       </div>
 

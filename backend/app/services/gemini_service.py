@@ -103,7 +103,7 @@ def _classify_gemini_error(exc: Exception, api_key: str) -> Tuple[str, bool]:
         return "auth_error", False
 
     # 2. Invalid request / schema (400) -> fail immediately
-    if status_code == 400 or "400" in raw or "INVALID_ARGUMENT" in upper or "BAD_REQUEST" in upper:
+    if status_code == 400 or re.search(r"\b400\b", raw) is not None or "INVALID_ARGUMENT" in upper or "BAD_REQUEST" in upper:
         return "invalid_request", False
 
     # 3. 429: distinguish exhausted daily/hard quota vs temporary rate limit

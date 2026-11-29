@@ -133,11 +133,21 @@ def test_sample_csvs_unicode_duplicates_unmatched_and_formula_sanitization(clien
     hist = client.get(f"/api/issues/{name_issue['id']}/history").json()
     assert len(hist) == 2
 
-    # Exported CSV must neutralize leading '=' and remain parseable
+    # Exported CSV must neutralize leading '=', '+', '-', '@', '\t', '\r' and remain parseable
     exp = client.get(f"/api/audits/{a_data['id']}/export")
     assert exp.status_code == 200
     exp_df = pd.read_csv(io.BytesIO(exp.content), dtype=str, keep_default_na=False)
     assert exp_df.loc[1, "item_name"].startswith("'")
     assert exp_df.loc[0, "color_name"] == "Dark Blue"
+
+    # Also verify '+' and '-' formula prefixes are neutralized
+    r3 = client.post(
+        f"/api/issues/{name_issue['id']}/approve",
+        json={"custom_correction": "+SUM(1,2)", "reviewer_note": "Testing + prefix"},
+    )
+    assert r3.status_code == 200
+    exp2 = client.get(f"/api/audits/{a_data['id']}/export")
+    exp2_df = pd.read_csv(io.BytesIO(exp2.content), dtype=str, keep_default_na=False)
+    assert exp2_df.loc[1, "item_name"] == "'+SUM(1,2)"
 
     client.delete(f"/api/products/{pid}")

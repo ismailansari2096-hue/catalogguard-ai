@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { AuthEvidencePreview } from '../components/AuthEvidencePreview';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import type { Evidence, ProductDetail } from '../types';
@@ -612,27 +613,32 @@ export const ProductDetailPage: React.FC = () => {
         {previewEvidence && (
           <div className="space-y-3">
             {previewEvidence.mime_type.startsWith('image/') ? (
-              <img
-                src={api.evidenceFileUrl(previewEvidence.id)}
+              <AuthEvidencePreview
+                evidenceId={previewEvidence.id}
                 alt={previewEvidence.original_filename}
+                mimeType={previewEvidence.mime_type}
                 className="max-h-[60vh] mx-auto rounded-lg border border-slate-200"
               />
             ) : (
-              <iframe
-                src={api.evidenceFileUrl(previewEvidence.id)}
-                title={previewEvidence.original_filename}
+              <AuthEvidencePreview
+                evidenceId={previewEvidence.id}
+                alt={previewEvidence.original_filename}
+                mimeType={previewEvidence.mime_type}
                 className="w-full h-[55vh] rounded-lg border border-slate-200"
               />
             )}
             <div className="flex justify-end">
-              <a
-                href={api.evidenceFileUrl(previewEvidence.id)}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() =>
+                  api
+                    .openEvidenceFile(previewEvidence.id, previewEvidence.original_filename)
+                    .catch((err) => setError(err instanceof Error ? err.message : 'Failed to open evidence.'))
+                }
                 className="text-xs font-medium text-brand-700 hover:underline"
               >
                 Open in new tab
-              </a>
+              </button>
             </div>
           </div>
         )}

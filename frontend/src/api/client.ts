@@ -45,11 +45,43 @@ export function setAuthToken(token: string | null): void {
   }
 }
 
-function withToken(url: string): string {
+async function fetchAuthenticatedBlob(path: string): Promise<{ blob: Blob; filename: string | null }> {
   const token = getAuthToken();
-  if (!token) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}token=${encodeURIComponent(token)}`;
+  const headers = new Headers();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  const res = await fetch(`${API_BASE}${path}`, { headers });
+  if (!res.ok) {
+    if (res.status === 401) {
+      setAuthToken(null);
+      window.dispatchEvent(new Event('cg:unauthorized'));
+    }
+    let message = `Download failed (${res.status})`;
+    try {
+      const err = await res.json();
+      if (err?.detail) {
+        message = typeof err.detail === 'string' ? err.detail : JSON.stringify(err.detail);
+      }
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(message);
+  }
+  const disp = res.headers.get('Content-Disposition') || '';
+  const match = disp.match(/filename="?([^";\n]+)"?/i);
+  return { blob: await res.blob(), filename: match ? match[1] : null };
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -182,7 +214,21 @@ export const api = {
     });
   },
 
-  evidenceFileUrl: (evidenceId: number) => withToken(`${API_BASE}/evidence/${evidenceId}/file`),
+  fetchEvidenceBlobUrl: async (evidenceId: number): Promise<string> => {
+    const { blob } = await fetchAuthenticatedBlob(`/evidence/${evidenceId}/file`);
+    return URL.createObjectURL(blob);
+  },
+
+  openEvidenceFile: async (evidenceId: number, fallbackFilename = 'evidence'): Promise<void> => {
+    const { blob, filename } = await fetchAuthenticatedBlob(`/evidence/${evidenceId}/file`);
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!win) {
+      triggerBlobDownload(blob, filename || fallbackFilename);
+    } else {
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+  },
 
   deleteEvidence: (evidenceId: number) =>
     request<{ deleted: boolean; id: number }>(`/evidence/${evidenceId}`, { method: 'DELETE' }),
@@ -208,7 +254,10 @@ export const api = {
 
   getAudit: (auditId: number) => request<ListingAuditDetail>(`/audits/${auditId}`),
 
-  exportAuditUrl: (auditId: number) => withToken(`${API_BASE}/audits/${auditId}/export`),
+  downloadAuditExport: async (auditId: number, fallbackFilename = `audit_${auditId}_corrected.csv`): Promise<void> => {
+    const { blob, filename } = await fetchAuthenticatedBlob(`/audits/${auditId}/export`);
+    triggerBlobDownload(blob, filename || fallbackFilename);
+  },
 
   approveIssue: (issueId: number, payload: { reviewer_note?: string; custom_correction?: string }) =>
     request<AuditIssue>(`/issues/${issueId}/approve`, {

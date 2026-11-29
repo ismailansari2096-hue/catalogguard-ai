@@ -305,10 +305,10 @@ def export_corrected_csv(db: Session, audit: ListingAudit) -> Tuple[bytes, str]:
     if missing_cols:
         raise ValueError(f"Export validation failed; missing columns: {missing_cols}")
 
-    # Sanitize potential CSV formula-injection prefixes (=, @) in exported cells
+    # Sanitize potential CSV formula-injection prefixes (=, +, -, @, \t, \r) in exported cells
     for col in df.columns:
         df[col] = df[col].apply(
-            lambda v: f"'{v}" if isinstance(v, str) and v.startswith(("=", "@")) else v
+            lambda v: f"'{v}" if isinstance(v, str) and v.startswith(("=", "+", "-", "@", "\t", "\r")) else v
         )
 
     output = io.StringIO()

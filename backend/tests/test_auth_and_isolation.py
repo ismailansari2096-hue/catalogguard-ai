@@ -410,3 +410,23 @@ def test_database_storage_upload_download_delete_and_isolation(client: TestClien
         db2 = SessionLocal()
         assert db2.query(StoredFile).filter(StoredFile.storage_key == stored_key).first() is None
         db2.close()
+
+
+def test_query_string_token_rejected():
+    from app.services.rate_limit import _BUCKETS
+
+    _BUCKETS.clear()
+    with TestClient(app) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={"email": "qtoken@example.com", "full_name": "Query Token", "password": "Password123!"},
+        )
+        if reg.status_code == 409:
+            reg = client.post(
+                "/api/auth/login",
+                json={"email": "qtoken@example.com", "password": "Password123!"},
+            )
+        token = reg.json()["access_token"]
+        assert client.get(f"/api/auth/me?token={token}").status_code == 401
+        assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    _BUCKETS.clear()

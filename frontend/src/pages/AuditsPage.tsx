@@ -185,13 +185,18 @@ export const AuditsPage: React.FC = () => {
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="inline-flex items-center gap-2">
-                        <a
-                          href={api.exportAuditUrl(a.id)}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            api
+                              .downloadAuditExport(a.id, `${a.original_filename.replace(/\.csv$/i, '')}_corrected.csv`)
+                              .catch((err) => setError(err instanceof Error ? err.message : 'Failed to export CSV.'))
+                          }
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
                           <Download className="w-3.5 h-3.5" />
                           Export CSV
-                        </a>
+                        </button>
                         <Link
                           to={`/audits/${a.id}`}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-brand-50 text-xs font-medium text-brand-700 hover:bg-brand-100"

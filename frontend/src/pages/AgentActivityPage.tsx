@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Bot, Check, Clock, Copy, Play, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
+import { AuthEvidencePreview } from '../components/AuthEvidencePreview';
 import { StatusBadge } from '../components/StatusBadge';
 import type { AgentFinding, AgentRun, AgentRunDetail, ListingAudit, Product } from '../types';
 
@@ -409,16 +410,20 @@ export const AgentActivityPage: React.FC = () => {
                         f.metadata_json.supporting_image_references.length > 0 && (
                           <div className="flex flex-wrap gap-2.5 pt-1">
                             {f.metadata_json.supporting_image_references.map((imgRef) => (
-                              <a
+                              <button
                                 key={imgRef.evidence_id}
-                                href={api.evidenceFileUrl(imgRef.evidence_id)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="flex items-center gap-2 p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100"
+                                type="button"
+                                onClick={() =>
+                                  api
+                                    .openEvidenceFile(imgRef.evidence_id, imgRef.original_filename)
+                                    .catch((err) => setError(err instanceof Error ? err.message : 'Failed to open evidence.'))
+                                }
+                                className="flex items-center gap-2 p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-left"
                               >
-                                <img
-                                  src={api.evidenceFileUrl(imgRef.evidence_id)}
+                                <AuthEvidencePreview
+                                  evidenceId={imgRef.evidence_id}
                                   alt={imgRef.original_filename}
+                                  mimeType="image/png"
                                   className="w-10 h-10 object-cover rounded border border-slate-200 bg-white"
                                 />
                                 <div className="text-[11px] pr-1">
@@ -427,7 +432,7 @@ export const AgentActivityPage: React.FC = () => {
                                   </div>
                                   <div className="text-slate-500">{imgRef.evidence_type.replace(/_/g, ' ')}</div>
                                 </div>
-                              </a>
+                              </button>
                             ))}
                           </div>
                         )}
@@ -478,14 +483,17 @@ export const AgentActivityPage: React.FC = () => {
                           </Link>
                         )}
                         {f.evidence_id && (
-                          <a
-                            href={api.evidenceFileUrl(f.evidence_id)}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() =>
+                              api
+                                .openEvidenceFile(f.evidence_id as number)
+                                .catch((err) => setError(err instanceof Error ? err.message : 'Failed to open evidence.'))
+                            }
                             className="text-brand-700 hover:underline"
                           >
                             Evidence #{f.evidence_id}
-                          </a>
+                          </button>
                         )}
                       </div>
                     </div>
